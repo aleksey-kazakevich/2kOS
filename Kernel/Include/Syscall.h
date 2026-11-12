@@ -28,6 +28,16 @@
 #define SYS_MKDIR         83
 #define SYS_RMDIR         84
 #define SYS_UNLINK        87
+#define SYS_GETUID       102
+#define SYS_GETGID       104
+#define SYS_SETUID       105
+#define SYS_SETGID       106
+#define SYS_GETEUID      107
+#define SYS_GETEGID      108
+#define SYS_SETPGID      109
+#define SYS_GETPPID      110
+#define SYS_GETGROUPS    115
+#define SYS_SETGROUPS    116
 #define SYS_UMOUNT2      166
 #define SYS_REBOOT       169
 #define SYS_GETDENTS64   217    /* getdents64(fd, dirp, count)  */
@@ -52,10 +62,15 @@
 #define SYS_2KOS_STDWARN_WRITE 1112
 #define SYS_2KOS_STDIN_READ    1113
 #define SYS_2KOS_GETTICKS      1120
-#define SYS_2KOS_ELOG          1121
-#define SYS_2KOS_SLOG          1122
 #define SYS_2KOS_SMPCOUNT      1123
 #define SYS_2KOS_SMPINFO       1124
+#define SYS_2KOS_GETPWUID       1130
+#define SYS_2KOS_GETPWNAM       1131
+#define SYS_2KOS_CHECKPASS      1132
+#define SYS_2KOS_GETCURRENTUID  1133
+#define SYS_2KOS_GETCURRENTGID  1134
+#define SYS_2KOS_SETCURRENTUID  1135
+#define SYS_2KOS_SETCURRENTGID  1136
 
 #define SYSCALL_MAX            2048
 

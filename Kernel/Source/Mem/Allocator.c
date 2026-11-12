@@ -205,7 +205,6 @@ STATIC VOID MemoryFreeLocked(VOID *Ptr) {
     if (H->Free) return;
 
     USIZE Size = H->Size;
-    SecureMemZero(Ptr, Size);
     H->Free = 1;
     CoalesceLocked(H);
 }

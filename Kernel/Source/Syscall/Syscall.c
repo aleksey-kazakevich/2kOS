@@ -1,6 +1,4 @@
 #include <Drivers/Disk/DiskMgr.h>
-#include <Utils/ExceptionLog.h>
-#include <Utils/SyscallLog.h>
 #include <Mem/Allocator.h>
 #include <Mem/PhysAlloc.h>
 #include <Drivers/Power.h>
@@ -17,6 +15,8 @@
 #include <Fs/Vfs.h>
 #include <Return.h>
 #include <Errno.h>
+#include <User.h>
+#include <Cred.h>
 #include <Smp.h>
 
 #define PROT_NONE   0x0
@@ -1170,79 +1170,6 @@ STATIC UINT64 SysUnlinkAtHandler(UINT64 DirFd, UINT64 PathPtr, UINT64 Flags) {
     return 0;
 }
 
-STATIC UINT64 Sys2KosElogHandler(UINT64 Op, UINT64 Arg1, UINT64 Arg2) {
-    Task *Cur = GetCurrentTask();
-    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
-    if (!Cur->PageTable) return SYSCALL_ERR(EFAULT);
-
-    switch ((UINT32)Op) {
-        case ELOG_OP_COUNT:
-            return (UINT64)ExceptionLogCount();
-
-        case ELOG_OP_CLEAR:
-            ExceptionLogClear();
-            return 0;
-
-        case ELOG_OP_LIST: {
-            UINT32 MaxEntries = (UINT32)Arg2;
-            if (MaxEntries == 0) MaxEntries = EXCEPTION_LOG_SIZE;
-            INT Rc = ExceptionLogCopyToUser((ExceptionLogEntry *)Arg1,
-                                            MaxEntries);
-            if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
-            return (UINT64)Rc;
-        }
-
-        case ELOG_OP_LAST: {
-            UINT32 Count = ExceptionLogCount();
-            if (Count == 0) return SYSCALL_ERR(ENOENT);
-            const ExceptionLogEntry *Last = ExceptionLogGet(Count - 1);
-            if (!Last) return SYSCALL_ERR(ENOENT);
-            INT Rc = PagingCopyToUser(Cur->PageTable,
-                                      Arg1, Last,
-                                      sizeof(ExceptionLogEntry));
-            if (Rc != SUCCESS) return SYSCALL_ERR(EFAULT);
-            return sizeof(ExceptionLogEntry);
-        }
-
-        default:
-            return SYSCALL_ERR(EINVAL);
-    }
-}
-
-STATIC UINT64 Sys2KosSlogHandler(UINT64 Op, UINT64 Arg1, UINT64 Arg2) {
-    Task *Cur = GetCurrentTask();
-    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
-    if (!Cur->PageTable) return SYSCALL_ERR(EFAULT);
-
-    switch ((UINT32)Op) {
-        case SLOG_OP_COUNT:
-            return (UINT64)SyscallLogCount();
-
-        case SLOG_OP_CLEAR:
-            SyscallLogClear();
-            return 0;
-
-        case SLOG_OP_ENABLE:
-            SyscallLogSetEnabled(Arg1 != 0);
-            return 0;
-
-        case SLOG_OP_IS_ENABLED:
-            return SyscallLogIsEnabled() ? 1 : 0;
-
-        case SLOG_OP_LIST: {
-            UINT32 MaxEntries = (UINT32)Arg2;
-            if (MaxEntries == 0) MaxEntries = SYSCALL_LOG_SIZE;
-            INT Rc = SyscallLogCopyToUser((SyscallLogEntry *)Arg1,
-                                          MaxEntries);
-            if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
-            return (UINT64)Rc;
-        }
-
-        default:
-            return SYSCALL_ERR(EINVAL);
-    }
-}
-
 STATIC UINT64 SysUmount2Handler(UINT64 TargetPtr, UINT64 Flags) {
     Task *Cur = GetCurrentTask();
     if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
@@ -1326,6 +1253,295 @@ STATIC UINT64 Sys2KosSmpInfoHandler(UINT64 Index, UINT64 BufPtr, UINT64 Size) {
     return sizeof(Info);
 }
 
+STATIC UINT64 SysGetUidHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    return (UINT64)Cur->Uid;
+}
+
+STATIC UINT64 SysGetEuidHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    return (UINT64)Cur->Euid;
+}
+
+STATIC UINT64 SysGetGidHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    return (UINT64)Cur->Gid;
+}
+
+STATIC UINT64 SysGetEgidHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    return (UINT64)Cur->Egid;
+}
+
+STATIC UINT64 SysGetPpidHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    if (!Cur->ParentPid) return 0;
+    return (UINT64)Cur->ParentPid;
+}
+
+STATIC UINT64 SysSetUidHandler(UINT64 NewUid) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+
+    uid_t Uid = (uid_t)NewUid;
+
+    /*
+     * Linux rules:
+     *   euid == 0 : always allowed.
+     *   euid != 0 : allowed only if Uid == ruid || Uid == suid.
+     *   After success: euid = Uid; (only if Uid == ruid || Uid == suid)
+     *                  ruid = Uid only if euid == 0 at call time.
+     */
+    if (Cur->Euid == 0) {
+        Cur->Uid  = Uid;
+        Cur->Euid = Uid;
+        Cur->Suid = Uid;
+        return SUCCESS;
+    }
+
+    if (Uid == Cur->Uid || Uid == Cur->Suid) {
+        Cur->Euid = Uid;
+        return SUCCESS;
+    }
+
+    return SYSCALL_ERR(EPERM);
+}
+
+STATIC UINT64 SysSetGidHandler(UINT64 NewGid) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+
+    gid_t Gid = (gid_t)NewGid;
+
+    if (Cur->Euid == 0) {
+        Cur->Gid  = Gid;
+        Cur->Egid = Gid;
+        Cur->Sgid = Gid;
+        return SUCCESS;
+    }
+
+    if (Gid == Cur->Gid || Gid == Cur->Sgid) {
+        Cur->Egid = Gid;
+        return SUCCESS;
+    }
+
+    return SYSCALL_ERR(EPERM);
+}
+
+STATIC UINT64 SysSetPgidHandler(UINT64 Pid, UINT64 Pgid) {
+    /*
+     * We don't have process groups yet.  Accept only the no-op form
+     * (Pid, Pgid) that glibc/musl call at shell startup.
+     * Return 0 so callers don't bail out.
+     */
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+
+    if (Pid != 0 && (INT)Pid != Cur->Pid) return SYSCALL_ERR(ESRCH);
+    (VOID)Pgid;
+    return 0;
+}
+
+STATIC UINT64 SysGetGroupsHandler(UINT64 Size, UINT64 ListPtr) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    if (!Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    UINT32 Count = Cur->GroupCount;
+    if (Size == 0) return (UINT64)Count;
+    if (ListPtr == 0) return SYSCALL_ERR(EFAULT);
+    if (Size < Count) return SYSCALL_ERR(EINVAL);
+    if (!IsUserPointer((VOID *)ListPtr)) return SYSCALL_ERR(EFAULT);
+
+    /* Copy gids (gid_t = UINT32). */
+    UINT32 Temp[USER_MAX_GROUPS_PER_TASK];
+    for (UINT32 I = 0; I < Count; I++) Temp[I] = Cur->Groups[I];
+
+    USIZE Bytes = (USIZE)Count * sizeof(UINT32);
+    if (CopyToUser((VOID *)ListPtr, Temp, Bytes) != 0) {
+        return SYSCALL_ERR(EFAULT);
+    }
+    return (UINT64)Count;
+}
+
+STATIC UINT64 SysSetGroupsHandler(UINT64 Size, UINT64 ListPtr) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    if (Cur->Euid != 0) return SYSCALL_ERR(EPERM);
+
+    if (Size > USER_MAX_GROUPS_PER_TASK) return SYSCALL_ERR(EINVAL);
+
+    if (Size > 0) {
+        if (ListPtr == 0) return SYSCALL_ERR(EFAULT);
+        if (!IsUserPointer((VOID *)ListPtr)) return SYSCALL_ERR(EFAULT);
+
+        UINT32 Temp[USER_MAX_GROUPS_PER_TASK];
+        USIZE Bytes = (USIZE)Size * sizeof(UINT32);
+        if (CopyFromUser(Temp, (const VOID *)ListPtr, Bytes) != 0) {
+            return SYSCALL_ERR(EFAULT);
+        }
+        for (UINT32 I = 0; I < Size; I++) Cur->Groups[I] = Temp[I];
+    }
+    Cur->GroupCount = (UINT32)Size;
+    return 0;
+}
+
+/* ============================================================================
+ * 2kOS-specific user management
+ * ========================================================================== */
+
+STATIC UINT64 Sys2KosGetPwUidHandler(UINT64 Uid, UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (Size < sizeof(User)) return SYSCALL_ERR(EINVAL);
+    if (!IsUserPointer((VOID *)BufPtr)) return SYSCALL_ERR(EFAULT);
+
+    User U;
+    INT Rc = UserSnapshotByUid((uid_t)Uid, &U);
+    if (Rc != SUCCESS) {
+        if (Rc == NOT_FOUND) return SYSCALL_ERR(ENOENT);
+        return SYSCALL_ERR(EINVAL);
+    }
+    if (CopyToUser((VOID *)BufPtr, &U, sizeof(U)) != 0) {
+        return SYSCALL_ERR(EFAULT);
+    }
+    return sizeof(User);
+}
+
+STATIC UINT64 Sys2KosGetPwNamHandler(UINT64 NamePtr, UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (Size < sizeof(User)) return SYSCALL_ERR(EINVAL);
+    if (!IsUserPointer((VOID *)BufPtr) || !IsUserPointer((VOID *)NamePtr)) {
+        return SYSCALL_ERR(EFAULT);
+    }
+
+    CHAR Name[USER_NAME_MAX];
+    INT Rc = CopyStringFromUserBounded((const CHAR *)NamePtr,
+                                       Name, sizeof(Name));
+    if (Rc != 0) return SYSCALL_ERR((UINT64)(-Rc));
+
+    User U;
+    Rc = UserSnapshotByName(Name, &U);
+    if (Rc != SUCCESS) {
+        if (Rc == NOT_FOUND) return SYSCALL_ERR(ENOENT);
+        return SYSCALL_ERR(EINVAL);
+    }
+    if (CopyToUser((VOID *)BufPtr, &U, sizeof(U)) != 0) {
+        return SYSCALL_ERR(EFAULT);
+    }
+    return sizeof(User);
+}
+
+/*
+ * Verify the password of a user. The password bytes are zeroed in the
+ * kernel buffer before returning, no matter what the outcome is.
+ *
+ * Userspace should treat the return as:
+ *   0         — password is correct
+ *   -EPERM    — wrong password
+ *   -ENOENT   — no such user / no shadow entry
+ *   -EFAULT   — bad user pointer
+ */
+STATIC UINT64 Sys2KosCheckPassHandler(UINT64 NamePtr, UINT64 PassPtr) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    if (!IsUserPointer((VOID *)NamePtr) ||
+        !IsUserPointer((VOID *)PassPtr)) {
+        return SYSCALL_ERR(EFAULT);
+    }
+
+    CHAR Name[USER_NAME_MAX];
+    INT Rc = CopyStringFromUserBounded((const CHAR *)NamePtr,
+                                       Name, sizeof(Name));
+    if (Rc != 0) return SYSCALL_ERR((UINT64)(-Rc));
+
+    /* Bound password copy to 256 bytes; zero the buffer unconditionally. */
+    CHAR Pass[256];
+    Rc = CopyStringFromUserBounded((const CHAR *)PassPtr, Pass, sizeof(Pass));
+    if (Rc != 0) {
+        volatile UINT8 *V = (volatile UINT8 *)Pass;
+        for (USIZE I = 0; I < sizeof(Pass); I++) V[I] = 0;
+        return SYSCALL_ERR((UINT64)(-Rc));
+    }
+
+    INT V = UserCheckPassword(Name, Pass);
+
+    volatile UINT8 *Vp = (volatile UINT8 *)Pass;
+    for (USIZE I = 0; I < sizeof(Pass); I++) Vp[I] = 0;
+
+    switch (V) {
+        case SUCCESS:            return 0;
+        case NOT_FOUND:          return SYSCALL_ERR(ENOENT);
+        case PERMISSION_DENIED:  return SYSCALL_ERR(EPERM);
+        default:                 return SYSCALL_ERR(EINVAL);
+    }
+}
+
+/*
+ * Return / set the *session* user. Unlike setuid/setgid, this changes the
+ * global "who is at the console" state, which is what a graphical login
+ * or `su` should do. Userspace tools like `whoami` can use either one;
+ * shell prompts use the session user.
+ */
+STATIC UINT64 Sys2KosGetCurrentUidHandler(VOID) {
+    return (UINT64)UserGetCurrentUid();
+}
+
+STATIC UINT64 Sys2KosGetCurrentGidHandler(VOID) {
+    return (UINT64)UserGetCurrentGid();
+}
+
+STATIC UINT64 Sys2KosSetCurrentUidHandler(UINT64 NewUid) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    /* Only root can switch the session user. */
+    if (Cur->Euid != 0) return SYSCALL_ERR(EPERM);
+
+    const User *U = UserFindByUid((uid_t)NewUid);
+    if (!U) return SYSCALL_ERR(ENOENT);
+
+    /* Also update the current task's creds so that any forks inherit
+     * the new identity, and set the session. */
+    Cur->Uid  = U->Uid;
+    Cur->Gid  = U->Gid;
+    Cur->Euid = U->Uid;
+    Cur->Egid = U->Gid;
+    Cur->Suid = U->Uid;
+    Cur->Sgid = U->Gid;
+    UINT32 N = UserGetGroups(U->Uid, Cur->Groups, USER_MAX_GROUPS_PER_TASK);
+    if (N == 0) { N = 1; Cur->Groups[0] = U->Gid; }
+    Cur->GroupCount = N;
+
+    UserSetCurrent(U->Uid, U->Gid);
+    return 0;
+}
+
+STATIC UINT64 Sys2KosSetCurrentGidHandler(UINT64 NewGid) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    if (Cur->Euid != 0) return SYSCALL_ERR(EPERM);
+
+    const Group *G = GroupFindByGid((gid_t)NewGid);
+    if (!G) return SYSCALL_ERR(ENOENT);
+
+    Cur->Gid  = G->Gid;
+    Cur->Egid = G->Gid;
+    Cur->Sgid = G->Gid;
+
+    /* Also update the session gid, keeping the current uid. */
+    UserSetCurrent(UserGetCurrentUid(), G->Gid);
+    return 0;
+}
+
 STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_READ,       (SyscallFunction)SysReadHandler);
     SyscallRegister(SYS_WRITE,      (SyscallFunction)SysWriteHandler);
@@ -1352,8 +1568,18 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_MKDIRAT,    (SyscallFunction)SysMkdirAtHandler);
     SyscallRegister(SYS_UNLINKAT,   (SyscallFunction)SysUnlinkAtHandler);
     SyscallRegister(SYS_UMOUNT2, (SyscallFunction)SysUmount2Handler);
-	SyscallRegister(SYS_2KOS_SMPCOUNT, (SyscallFunction)Sys2KosSmpCountHandler);
-	SyscallRegister(SYS_2KOS_SMPINFO,  (SyscallFunction)Sys2KosSmpInfoHandler);
+    SyscallRegister(SYS_2KOS_SMPCOUNT, (SyscallFunction)Sys2KosSmpCountHandler);
+    SyscallRegister(SYS_2KOS_SMPINFO,  (SyscallFunction)Sys2KosSmpInfoHandler);
+    SyscallRegister(SYS_GETUID,    (SyscallFunction)SysGetUidHandler);
+    SyscallRegister(SYS_GETEUID,   (SyscallFunction)SysGetEuidHandler);
+    SyscallRegister(SYS_GETGID,    (SyscallFunction)SysGetGidHandler);
+    SyscallRegister(SYS_GETEGID,   (SyscallFunction)SysGetEgidHandler);
+    SyscallRegister(SYS_GETPPID,   (SyscallFunction)SysGetPpidHandler);
+    SyscallRegister(SYS_SETUID,    (SyscallFunction)SysSetUidHandler);
+    SyscallRegister(SYS_SETGID,    (SyscallFunction)SysSetGidHandler);
+    SyscallRegister(SYS_SETPGID,   (SyscallFunction)SysSetPgidHandler);
+    SyscallRegister(SYS_GETGROUPS, (SyscallFunction)SysGetGroupsHandler);
+    SyscallRegister(SYS_SETGROUPS, (SyscallFunction)SysSetGroupsHandler);
 
     SyscallRegister(SYS_2KOS_KOBJ_OPEN,    (SyscallFunction)Sys2KosKObjOpenHandler);
     SyscallRegister(SYS_2KOS_KOBJ_CLOSE,   (SyscallFunction)Sys2KosKObjCloseHandler);
@@ -1364,8 +1590,13 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_2KOS_STDWARN_WRITE,(SyscallFunction)Sys2KosStdwarnWriteHandler);
     SyscallRegister(SYS_2KOS_STDIN_READ,   (SyscallFunction)Sys2KosStdinReadHandler);
     SyscallRegister(SYS_2KOS_GETTICKS,     (SyscallFunction)Sys2KosGetTicksHandler);
-    SyscallRegister(SYS_2KOS_ELOG, (SyscallFunction)Sys2KosElogHandler);
-    SyscallRegister(SYS_2KOS_SLOG, (SyscallFunction)Sys2KosSlogHandler);
+    SyscallRegister(SYS_2KOS_GETPWUID,      (SyscallFunction)Sys2KosGetPwUidHandler);
+    SyscallRegister(SYS_2KOS_GETPWNAM,      (SyscallFunction)Sys2KosGetPwNamHandler);
+    SyscallRegister(SYS_2KOS_CHECKPASS,     (SyscallFunction)Sys2KosCheckPassHandler);
+    SyscallRegister(SYS_2KOS_GETCURRENTUID, (SyscallFunction)Sys2KosGetCurrentUidHandler);
+    SyscallRegister(SYS_2KOS_GETCURRENTGID, (SyscallFunction)Sys2KosGetCurrentGidHandler);
+    SyscallRegister(SYS_2KOS_SETCURRENTUID, (SyscallFunction)Sys2KosSetCurrentUidHandler);
+    SyscallRegister(SYS_2KOS_SETCURRENTGID, (SyscallFunction)Sys2KosSetCurrentGidHandler);
 
     StdOutPrintf("syscall: %d handlers registered\n", GSyscallCount);
 }
@@ -1390,17 +1621,14 @@ UINT64 SyscallHandler(UINT64 Num, UINT64 Arg1, UINT64 Arg2, UINT64 Arg3,
     UINT64 Args[6] = { Arg1, Arg2, Arg3, Arg4, Arg5, Arg6 };
 
     if (Num >= SYSCALL_MAX) {
-        SyscallLogPush(Num, Args, SYSCALL_ERR(ENOSYS));
         return SYSCALL_ERR(ENOSYS);
     }
 
     SyscallFunction Func = GSyscallTable[Num];
     if (!Func) {
-        SyscallLogPush(Num, Args, SYSCALL_ERR(ENOSYS));
         return SYSCALL_ERR(ENOSYS);
     }
 
     UINT64 Ret = Func(Arg1, Arg2, Arg3, Arg4, Arg5, Arg6);
-    SyscallLogPush(Num, Args, Ret);
     return Ret;
 }

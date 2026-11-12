@@ -32,7 +32,8 @@ STATIC INT ExfatReadCluster(ExfatContext *Ctx, UINT32 Cluster, UINT8 *Buffer) {
     UINT64 EndSector = Sector + Ctx->SectorsPerCluster;
     if (EndSector > MaxSector) return -1;
     
-    return ExfatReadSectors(Ctx, Sector, Ctx->SectorsPerCluster, Buffer);
+    INT Rc = ExfatReadSectors(Ctx, Sector, Ctx->SectorsPerCluster, Buffer);
+    return Rc;
 }
 
 STATIC INT ExfatWriteCluster(ExfatContext *Ctx, UINT32 Cluster, const UINT8 *Buffer) {
@@ -979,7 +980,10 @@ INT ExfatSync(VfsInode *Inode) {
     if (Ctx->FatCache[0] & 1) {
         for (UINT32 i = 0; i < Ctx->Vbr.FatLength; i++) {
             UINT64 Sector = Ctx->Vbr.FatOffset + i;
-            ExfatWriteSectors(Ctx, Sector, 1, (UINT8*)Ctx->FatCache + i * Ctx->BytesPerSector);
+            if (ExfatWriteSectors(Ctx, Sector, 1,
+                                   (UINT8*)Ctx->FatCache + i * Ctx->BytesPerSector) != 0) {
+                return IO_ERROR;
+            }
         }
         Ctx->FatCache[0] &= ~1;
     }

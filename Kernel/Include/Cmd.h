@@ -42,3 +42,15 @@ VOID CmdPrintList(VOID);
 
 // Input handler from Basecon
 VOID CmdBaseconHandler(const CHAR *Input, VOID *UserData);
+
+/*
+ * CmdExecuteParts — execute an already-parsed argument vector.
+ *
+ * Same dispatch rules as CmdExecute (builtin -> handler, otherwise
+ * PATH-resolved ELF via "run"), but takes ArgC/ArgV directly. Used by
+ * sudo, which must not re-tokenise the inner command line.
+ *
+ * ArgV[0] is the command name, ArgV[1..ArgC-1] are its arguments.
+ * Returns the command exit code, or a negative error value.
+ */
+INT CmdExecuteParts(INT ArgC, const CHAR *ArgV[]);

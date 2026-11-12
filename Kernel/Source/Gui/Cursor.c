@@ -1,6 +1,5 @@
-#include "../Drivers/Framebuffer/Private.h"
 #include <Drivers/Ps2/Ps2Mouse.h>
-#include <Drivers/Framebuffer.h>
+#include <Gui/ConsoleSelection.h>
 #include <Mem/Allocator.h>
 #include <Io/StdWarn.h>
 #include <Gui/Cursor.h>
@@ -8,11 +7,12 @@
 #include <Scheduler.h>
 #include <SpinLock.h>
 #include <Return.h>
+#include <Gdl.h>
 #include <Rgb.h>
 
-// ============================================================================
-// CURSOR 16x16 (full arrow with stem)
-// ============================================================================
+/* ============================================================================
+ * 16x16 cursor bitmap (full arrow with stem)
+ * ============================================================================ */
 
 STATIC const UINT16 CursorData[16] = {
     0b1100000000000000,
@@ -33,9 +33,9 @@ STATIC const UINT16 CursorData[16] = {
     0b0000001110000000
 };
 
-// ============================================================================
-// CURSOR STATE
-// ============================================================================
+/* ============================================================================
+ * Cursor state
+ * ============================================================================ */
 
 typedef struct {
     INT32 X;
@@ -52,12 +52,8 @@ typedef struct {
     volatile BOOL Dirty;
     volatile BOOL Running;
     volatile BOOL Blocked;
-    INT32 PrevDrawX;
-    INT32 PrevDrawY;
-    UINT32 PrevW;
-    UINT32 PrevH;
-    BOOL PrevValid;
     volatile BOOL FirstMove;
+    BOOL LeftButton;
     SpinLock Lock;
 } MouseCursorState;
 
@@ -73,18 +69,15 @@ STATIC MouseCursorState GCursor = {
     .Buffer = NULLPTR,
     .Color = 0xFFFFFFFF,
     .OutlineColor = 0xFF000000,
-    .PrevDrawX = 0,
-    .PrevDrawY = 0,
-    .PrevW = 0,
-    .PrevH = 0,
-    .FirstMove = TRUE
+    .FirstMove = TRUE,
+    .LeftButton = FALSE
 };
 
 STATIC Task *GCursorTask = NULLPTR;
 
-// ============================================================================
-// RENDER (outside the lock, writes to GCursor.Buffer)
-// ============================================================================
+/* ============================================================================
+ * Rendering (outside the lock, writes to GCursor.Buffer)
+ * ============================================================================ */
 
 STATIC VOID RenderCursorTo(UINT32 *Buf, INT W, INT H,
                            UINT32 Color, UINT32 OutlineColor) {
@@ -131,128 +124,105 @@ STATIC VOID RenderCursorTo(UINT32 *Buf, INT W, INT H,
     }
 }
 
-// ============================================================================
-// UPDATE
-//
-// IMPORTANT: kcursor is a thread, but it can be preempted by the PS/2 IRQ
-// (MouseCursorHandler). Therefore GCursor.Lock is acquired via *_Irq —
-// otherwise the PS/2 IRQ could spin forever in while(lock) until kcursor
-// releases the lock, and kcursor cannot continue because it is in the IRQ.
-// ============================================================================
+/* ============================================================================
+ * Update
+ *
+ * IMPORTANT: kcursor is a thread, but it can be preempted by the PS/2 IRQ
+ * (MouseCursorHandler). Therefore GCursor.Lock is acquired via *_Irq —
+ * otherwise the PS/2 IRQ could spin forever in while(lock) until kcursor
+ * releases the lock, and kcursor cannot continue because it is in the IRQ.
+ *
+ * The cursor draws into the dedicated cursor layer via GdlCursorSet().
+ * If a driver supports a hardware cursor plane, it will use it. Otherwise
+ * GDL falls back to a software blit into the same layer.
+ * ============================================================================ */
 
 STATIC VOID UpdateCursor(VOID) {
     if (!GCursor.Initialized) return;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GCursor.Lock);
+    if (!GCursor.Dirty) { SpinLockReleaseIrq(&GCursor.Lock, Flags); return; }
 
-    if (!GCursor.Dirty) {
-        SpinLockReleaseIrq(&GCursor.Lock, Flags);
-        return;
-    }
-
-    // Snapshot under the lock
-    INT32 X = GCursor.X;
-    INT32 Y = GCursor.Y;
-    INT32 W = GCursor.Width;
-    INT32 H = GCursor.Height;
-    INT32 HotX = GCursor.HotX;
-    INT32 HotY = GCursor.HotY;
+    INT32 X = GCursor.X, Y = GCursor.Y;
+    INT32 W = GCursor.Width, H = GCursor.Height;
+    INT32 HotX = GCursor.HotX, HotY = GCursor.HotY;
     BOOL Visible = GCursor.Visible;
     UINT32 *Buffer = GCursor.Buffer;
     UINT32 Color = GCursor.Color;
     UINT32 OutlineColor = GCursor.OutlineColor;
 
-    INT32 PrevX = GCursor.PrevDrawX;
-    INT32 PrevY = GCursor.PrevDrawY;
-    UINT32 PrevW = GCursor.PrevW;
-    UINT32 PrevH = GCursor.PrevH;
-    BOOL PrevValid = GCursor.PrevValid;
-
     GCursor.Dirty = FALSE;
-
     SpinLockReleaseIrq(&GCursor.Lock, Flags);
 
     if (!Buffer) return;
 
-    if (!Visible) {
-        // Hidden: erase the previous rectangle
-        if (PrevValid) {
-            FramebufferDrawCursor(0, 0, 0, 0,
-                                  PrevX, PrevY, PrevW, PrevH,
-                                  TRUE, NULLPTR);
-            FramebufferSwapBuffers();
+    GdlLayer *CursorLayer = GdlLayerOf(GDL_CURSOR_LAYER_INDEX);
+    if (!CursorLayer) return;
 
-            Flags = SpinLockAcquireIrq(&GCursor.Lock);
-            GCursor.PrevValid = FALSE;
-            SpinLockReleaseIrq(&GCursor.Lock, Flags);
-        }
+    if (!Visible) {
+        GdlCursorHide(CursorLayer);
+        GdlPresent(FALSE);
         return;
     }
 
-    // Render into GCursor.Buffer. The buffer does not change after init,
-    // MouseCursorSetSize is a no-op, so there is no race here.
     RenderCursorTo(Buffer, W, H, Color, OutlineColor);
 
     INT32 DrawX = X - HotX;
     INT32 DrawY = Y - HotY;
 
-    FramebufferDrawCursor(DrawX, DrawY, (UINT32)W, (UINT32)H,
-                          PrevX, PrevY, PrevW, PrevH, PrevValid,
-                          Buffer);
-
-    FramebufferSwapBuffers();
-
-    Flags = SpinLockAcquireIrq(&GCursor.Lock);
-    GCursor.PrevDrawX = DrawX;
-    GCursor.PrevDrawY = DrawY;
-    GCursor.PrevW = (UINT32)W;
-    GCursor.PrevH = (UINT32)H;
-    GCursor.PrevValid = TRUE;
-    SpinLockReleaseIrq(&GCursor.Lock, Flags);
+    GdlCursorSet(CursorLayer, DrawX, DrawY,
+                 (UINT32)W, (UINT32)H, Buffer);
+    GdlCursorShow(CursorLayer);
+    GdlPresent(FALSE);
 }
 
-// ============================================================================
-// MOUSE HANDLER (IRQ CONTEXT)
-// ============================================================================
+/* ============================================================================
+ * Mouse handler (IRQ context)
+ * ============================================================================ */
 
 VOID MouseCursorHandler(MouseEvent *Event, VOID *UserData) {
     if (!Event || !GCursor.Initialized) return;
     (VOID)UserData;
 
-    // We are already in an IRQ — SpinLockAcquireIrq is safe (it will keep IF=0).
     UINTPTR Flags = SpinLockAcquireIrq(&GCursor.Lock);
 
+    /* Remember previous button state BEFORE updating it. */
+    BOOL LeftPrev = GCursor.LeftButton;
     GCursor.X += Event->DeltaX;
     GCursor.Y -= Event->DeltaY;
 
-    Framebuffer *FB = FramebufferGet();
-    if (FB) {
+    INT32 SW = (INT32)GdlGetWidth();
+    INT32 SH = (INT32)GdlGetHeight();
+    if (SW > 0 && SH > 0) {
         if (GCursor.X < 0) GCursor.X = 0;
         if (GCursor.Y < 0) GCursor.Y = 0;
-        if (GCursor.X >= (INT32)FB->Width)  GCursor.X = (INT32)FB->Width  - 1;
-        if (GCursor.Y >= (INT32)FB->Height) GCursor.Y = (INT32)FB->Height - 1;
+        if (GCursor.X >= SW) GCursor.X = SW - 1;
+        if (GCursor.Y >= SH) GCursor.Y = SH - 1;
     }
 
+    GCursor.LeftButton = Event->LeftButton;
+    INT32 Px = GCursor.X;
+    INT32 Py = GCursor.Y;
     GCursor.Dirty = TRUE;
-
-    if (GCursor.FirstMove) {
-        GCursor.FirstMove = FALSE;
-        GCursor.Visible = TRUE;
-    }
+    GCursor.Visible = TRUE;
 
     BOOL NeedWake = GCursor.Blocked;
     GCursor.Blocked = FALSE;
 
     SpinLockReleaseIrq(&GCursor.Lock, Flags);
 
+    /* Forward to ConsoleSelection. It takes its own short lock;
+     * we are NOT holding GCursor.Lock here, so no lock nesting. */
+    ConsoleSelectionOnMouse(Px, Py, Event->LeftButton, LeftPrev);
+
     if (NeedWake && GCursorTask) {
         TaskWakeup(GCursorTask);
     }
 }
 
-// ============================================================================
-// KCURSOR THREAD
-// ============================================================================
+/* ============================================================================
+ * kcursor thread
+ * ============================================================================ */
 
 STATIC VOID CursorThread(VOID) {
     GCursorTask = GetCurrentTask();
@@ -275,22 +245,26 @@ STATIC VOID CursorThread(VOID) {
     TaskExit(0);
 }
 
-// ============================================================================
-// INIT
-// ============================================================================
+/* ============================================================================
+ * Init
+ * ============================================================================ */
 
 INT MouseCursorInit(VOID) {
     if (GCursor.Initialized) return SUCCESS;
 
-    Framebuffer *FB = FramebufferGet();
-    if (!FB || !FB->Initialized) return NO_OBJECT;
-    if (!Ps2MouseIsPresent())    return NO_OBJECT;
+    if (GdlGetWidth() == 0 || GdlGetHeight() == 0) return NO_OBJECT;
+    if (!Ps2MouseIsPresent()) return NO_OBJECT;
 
-    INT Result = FramebufferInitCursorLayer();
-    if (Result != 0) return NO_MEMORY;
+    if (!GdlLayerOf(GDL_CURSOR_LAYER_INDEX)) {
+        GdlDevice *Dev = GdlGetPrimaryDevice();
+        if (!Dev) return NO_OBJECT;
+        INT Rc = GdlCreateLayer(Dev, GDL_CURSOR_LAYER_INDEX, "cursor");
+        if (Rc != SUCCESS) return NO_MEMORY;
+        GdlEnableLayer(GdlLayerOf(GDL_CURSOR_LAYER_INDEX));
+    }
 
-    GCursor.X = (INT32)FB->Width / 2;
-    GCursor.Y = (INT32)FB->Height / 2;
+    GCursor.X = (INT32)GdlGetWidth() / 2;
+    GCursor.Y = (INT32)GdlGetHeight() / 2;
 
     UINT32 BufferSize = (UINT32)(GCursor.Width * GCursor.Height) * sizeof(UINT32);
     GCursor.Buffer = (UINT32*)MemoryAllocate(BufferSize);
@@ -302,7 +276,6 @@ INT MouseCursorInit(VOID) {
     SpinLockInit(&GCursor.Lock);
     GCursor.Running = TRUE;
     GCursor.Blocked = FALSE;
-
     GCursor.Initialized = TRUE;
 
     INT Pid = TaskCreate(CursorThread, KSTACK_SIZE, "kcursor");
@@ -314,21 +287,22 @@ INT MouseCursorInit(VOID) {
     return SUCCESS;
 }
 
-// ============================================================================
-// PUBLIC API
-// ============================================================================
+/* ============================================================================
+ * Public API
+ * ============================================================================ */
 
 VOID MouseCursorSetPosition(INT32 X, INT32 Y) {
     if (!GCursor.Initialized) return;
 
-    Framebuffer *FB = FramebufferGet();
+    INT32 SW = (INT32)GdlGetWidth();
+    INT32 SH = (INT32)GdlGetHeight();
 
     UINTPTR Flags = SpinLockAcquireIrq(&GCursor.Lock);
-    if (FB) {
+    if (SW > 0 && SH > 0) {
         if (X < 0) X = 0;
         if (Y < 0) Y = 0;
-        if (X >= (INT32)FB->Width)  X = (INT32)FB->Width  - 1;
-        if (Y >= (INT32)FB->Height) Y = (INT32)FB->Height - 1;
+        if (X >= SW) X = SW - 1;
+        if (Y >= SH) Y = SH - 1;
     }
     GCursor.X = X;
     GCursor.Y = Y;
@@ -407,7 +381,7 @@ VOID MouseCursorSetColor(FramebufferColor Color) {
     if (!GCursor.Initialized) return;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GCursor.Lock);
-    GCursor.Color = ColorToPixel(Color);
+    GCursor.Color = GDL_COLOR(Color);
     GCursor.Dirty = TRUE;
     SpinLockReleaseIrq(&GCursor.Lock, Flags);
 }
@@ -416,7 +390,7 @@ VOID MouseCursorSetOutlineColor(FramebufferColor Color) {
     if (!GCursor.Initialized) return;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GCursor.Lock);
-    GCursor.OutlineColor = ColorToPixel(Color);
+    GCursor.OutlineColor = GDL_COLOR(Color);
     GCursor.Dirty = TRUE;
     SpinLockReleaseIrq(&GCursor.Lock, Flags);
 }

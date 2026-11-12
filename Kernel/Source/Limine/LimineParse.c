@@ -270,3 +270,16 @@ UINT32 LimineMpBspLapicId(VOID) {
         (struct limine_mp_response *)mp_req.response;
     return Resp->bsp_lapic_id;
 }
+
+BOOL LiminePagingModeAvailable(VOID) {
+    return LimineIsAvailable(paging_req.response);
+}
+
+UINT64 LimineGetPagingMode(VOID) {
+    if (!LiminePagingModeAvailable()) {
+        return 0xFFFFFFFFFFFFFFFFULL;
+    }
+    struct limine_paging_mode_response *Resp =
+        (struct limine_paging_mode_response *)paging_req.response;
+    return Resp->mode;
+}

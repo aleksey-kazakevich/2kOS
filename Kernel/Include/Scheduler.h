@@ -4,6 +4,7 @@
 #include <KObj/KObj.h>
 #include <Fs/Vfs.h>
 #include <Types.h>
+#include <User.h>
 #include <List.h>
 
 #define USER_CS   0x1B
@@ -75,7 +76,8 @@ typedef struct TaskFrame {
 
 typedef struct Task {
     UINT8 FpuState[512] ATTRIBUTE(aligned(16));
-    int Pid;
+    INT Pid;
+    INT ParentPid;
     TaskState State;
     TaskFrame *Regs;
     VOID *KernelStack;
@@ -89,6 +91,7 @@ typedef struct Task {
 
     struct Task *ZombieNext;
     CHAR Name[32];
+    VOID *UserData;
     UINT64 *PageTable;
     BOOL IsUser;
     UINT64 BrkStart;
@@ -118,6 +121,16 @@ typedef struct Task {
 
     FdTable Fds;
 
+    /* UNIX-style credentials. */
+    UINT32 Uid;
+    UINT32 Gid;
+    UINT32 Euid;
+    UINT32 Egid;
+    UINT32 Suid;
+    UINT32 Sgid;
+    UINT32 Groups[USER_MAX_GROUPS_PER_TASK];
+    UINT32 GroupCount;
+
     struct VfsInode *Cwd;
 } ATTRIBUTE(aligned(16)) Task;
 
@@ -142,6 +155,7 @@ VOID SchedulerInit(VOID);
 VOID SchedulerInitPerCpu(UINT32 CpuIndex);   /* called from SmpInit/ApEntry */
 
 INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name);
+INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name, VOID *UserData);
 
 INT UserTaskCreate(const VOID *Image,
                    USIZE ImageSize,

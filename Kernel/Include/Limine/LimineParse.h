@@ -14,6 +14,7 @@ extern struct limine_rsdp_request rsdp_req;
 extern struct limine_executable_cmdline_request cmdline_req;
 extern struct limine_module_request module_req;
 extern struct limine_mp_request mp_req;
+extern struct limine_paging_mode_request paging_req;
 
 // Framebuffer
 BOOL LimineFramebufferAvailable(VOID);
@@ -54,3 +55,9 @@ BOOL LimineMpAvailable(VOID);
 UINT64 LimineMpCpuCount(VOID);
 struct limine_mp_info *LimineMpCpu(UINT64 Index);
 UINT32 LimineMpBspLapicId(VOID); 
+
+// Returns the paging mode Limine actually enabled
+// (LIMINE_PAGING_MODE_X86_64_4LVL or LIMINE_PAGING_MODE_X86_64_5LVL),
+// or 0xFFFFFFFFFFFFFFFF if the request was not answered.
+UINT64 LimineGetPagingMode(VOID);
+BOOL   LiminePagingModeAvailable(VOID);

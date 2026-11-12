@@ -9,6 +9,8 @@ INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num);
 VOID SecureMemZero(VOID *Ptr, USIZE Num);
 VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N);
 VOID *MemMem(const VOID *HayStack, USIZE HayStackLen, const VOID *Needle, USIZE NeedleLen);
+VOID FastMemSet32(UINT32 *Dst, UINT32 Value, UINT32 Count);
+VOID FastMemCpy32(UINT32 *Dst, UINT32 *Src, UINT32 Count);
 
 USIZE StrLen(const CHAR *S);
 CHAR *StrCpy(CHAR *Dst, const CHAR *Src);

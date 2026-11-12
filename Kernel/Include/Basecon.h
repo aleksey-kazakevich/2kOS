@@ -1,22 +1,21 @@
 #pragma once
 
 #include <Drivers/Framebuffer.h>
-#include <Scheduler.h>
 #include <SpinLock.h>
 #include <Types.h>
 
 #define BASECON_INPUT_BUFFER_SIZE 256
 #define BASECON_HISTORY_SIZE 16
-#define BASECON_SCROLLBACK_SIZE 1024
-#define BASECON_SCROLLBACK_LINE_LEN 256
 #define BASECON_KEY_QUEUE_SIZE 128
-#define BASECON_OUTLINE_BUFFER_SIZE 1024
+#define BASECON_MAX_WIDTH 256
+#define BASECON_MAX_HEIGHT 128
 
 typedef struct {
     CHAR Buffer[BASECON_INPUT_BUFFER_SIZE];
     UINT32 Length;
     UINT32 CursorPos;
     UINT32 ViewStart;
+    UINT32 PromptRow;
 } BaseconInputLine;
 
 typedef struct {
@@ -26,12 +25,10 @@ typedef struct {
 } BaseconHistory;
 
 typedef struct {
-    CHAR Lines[BASECON_SCROLLBACK_SIZE][BASECON_SCROLLBACK_LINE_LEN];
-    FramebufferColor Colors[BASECON_SCROLLBACK_SIZE];
-    UINT32 Count;
-    UINT32 StartLine;
-    UINT32 MaxDisplayLines;
-} BaseconScrollback;
+    CHAR Ch;
+    FramebufferColor Fg;
+    FramebufferColor Bg;
+} BaseconCell;
 
 typedef struct {
     Framebuffer *FB;
@@ -41,25 +38,26 @@ typedef struct {
     FramebufferColor Bg;
     BOOL Initialized;
 
+    BaseconCell Screen[BASECON_MAX_HEIGHT][BASECON_MAX_WIDTH];
+
+    UINT32 CursorX;
+    UINT32 CursorY;
+    BOOL   CursorVisible;
+
     BaseconInputLine Input;
     BaseconHistory History;
     BOOL InputMode;
     CHAR Prompt[64];
 
-    UINT32 CursorX;
-    UINT32 CursorY;
-    UINT32 ScrollY;
+    volatile BOOL PromptPending;
 
-    BaseconScrollback Scrollback;
-    BOOL PromptFixed;
     BOOL WaitingForProgram;
-    INT WaitingPid;
+    INT  WaitingPid;
 
-    // “Current” string storage (formerly STATIC in BaseconPutChar)
-    CHAR OutLineBuffer[BASECON_OUTLINE_BUFFER_SIZE];
-    UINT32 OutLineLen;
+    BOOL   CursorBlinkOn;
+    BOOL   CursorBlinkShow;
+    UINT32 CursorBlinkMs;
 
-    // Protection against simultaneous access to Basecon
     SpinLock Lock;
 } Basecon;
 
@@ -73,16 +71,18 @@ typedef enum {
 
 typedef struct {
     UINT8 ScanCode;
-    CHAR Ascii;
-    BOOL Pressed;
+    CHAR  Ascii;
+    UINT8 Modifiers;   /* <-- NEW: MOD_* bitmask from Ps2Keyboard */
+    BOOL  Pressed;
 } BaseconKeyEvent;
 
 typedef VOID (*BaseconInputCallback)(const CHAR *Input, VOID *UserData);
 
-INT BaseconInit(Framebuffer *FB);
+INT  BaseconInit(Framebuffer *FB);
 VOID BaseconClear(VOID);
 VOID BaseconPutString(const CHAR *Str);
-INT BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...);
+VOID BaseconPutChar(CHAR C);
+INT  BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...);
 VOID BaseconSetColors(FramebufferColor Fg, FramebufferColor Bg);
 Basecon *BaseconGet(VOID);
 VOID BaseconSetEnabled(BOOL Enabled);
@@ -91,16 +91,17 @@ VOID BaseconSetPrompt(const CHAR *Prompt);
 VOID BaseconInputStart(VOID);
 VOID BaseconInputEnd(VOID);
 const CHAR* BaseconGetInput(VOID);
-VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, BOOL Pressed);
+VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed);
 BOOL BaseconIsInputMode(VOID);
 VOID BaseconSetInputCallback(BaseconInputCallback Callback, VOID *UserData);
 
 VOID BaseconRedrawFull(VOID);
-VOID BaseconAddToScrollback(const CHAR *Str);
 VOID BaseconCheckProgramStatus(VOID);
-VOID BaseconSetPromptFixed(BOOL Enable);
 
-VOID BaseconStartConsoleThread(VOID); 
+STATIC INLINE VOID BaseconSetPromptFixed(BOOL Enable) { (VOID)Enable; }
+STATIC INLINE VOID BaseconAddToScrollback(const CHAR *Str) { (VOID)Str; }
+
+VOID BaseconStartConsoleThread(VOID);
 
 BOOL BaseconIsShutdown(VOID);
 VOID BaseconShutdown(BOOL ClearScreen);

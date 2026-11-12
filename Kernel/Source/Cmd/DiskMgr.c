@@ -1177,6 +1177,7 @@ STATIC INT CmdDiskMgrRootSetup(INT ArgC, const CHAR *ArgV[]) {
             StdOutPrintf("rootsetup: /etc/env.conf created\n");
         }
     }
+
     VfsInodeUnref(EtcDir);
 
 done:
@@ -1191,6 +1192,334 @@ done:
 
     if (Rc == SUCCESS) {
         StdOutPrintf("rootsetup: done\n");
+        return 0;
+    }
+    return -1;
+}
+
+#define ROOT_UPDATE_CHUNK 4096
+
+STATIC INT RootUpdateFilesEqual(VfsInode *SrcDir, const CHAR *SrcName,
+                                 VfsInode *DstDir, const CHAR *DstName) {
+    VfsFile *A = NULLPTR;
+    VfsFile *B = NULLPTR;
+    INT Rc = -1;
+
+    if (VfsOpen(SrcDir, SrcName, VFS_O_READ, &A) != SUCCESS) return -1;
+    if (VfsOpen(DstDir, DstName, VFS_O_READ, &B) != SUCCESS) {
+        VfsClose(A);
+        return -1;
+    }
+
+    UINT64 SizeA = A->FInode ? A->FInode->ISize : 0;
+    UINT64 SizeB = B->FInode ? B->FInode->ISize : 0;
+
+    if (SizeA != SizeB) {
+        Rc = 0;   /* sizes differ — definitely different */
+        goto out;
+    }
+
+    if (SizeA == 0) {
+        Rc = 1;
+        goto out;
+    }
+
+    UINT8 *BufA = (UINT8 *)MemoryAllocate(ROOT_UPDATE_CHUNK);
+    UINT8 *BufB = (UINT8 *)MemoryAllocate(ROOT_UPDATE_CHUNK);
+    if (!BufA || !BufB) {
+        if (BufA) MemoryFree(BufA);
+        if (BufB) MemoryFree(BufB);
+        Rc = -1;
+        goto out;
+    }
+
+    UINT64 Remaining = SizeA;
+    VfsSeek(A, 0, SEEK_SET);
+    VfsSeek(B, 0, SEEK_SET);
+
+    while (Remaining > 0) {
+        UINT32 Chunk = (Remaining > ROOT_UPDATE_CHUNK)
+                        ? ROOT_UPDATE_CHUNK : (UINT32)Remaining;
+        UINT32 GotA = 0, GotB = 0;
+
+        if (VfsRead(A, BufA, Chunk, &GotA) != SUCCESS || GotA != Chunk) {
+            Rc = -1;
+            break;
+        }
+        if (VfsRead(B, BufB, Chunk, &GotB) != SUCCESS || GotB != Chunk) {
+            Rc = -1;
+            break;
+        }
+        if (MemCmp(BufA, BufB, Chunk) != 0) {
+            Rc = 0;   /* differs */
+            break;
+        }
+        Remaining -= Chunk;
+    }
+
+    if (Rc == -1 && Remaining == 0) {
+        /* The loop finished normally without hitting `break`. */
+        Rc = 1;
+    }
+
+    MemoryFree(BufA);
+    MemoryFree(BufB);
+
+out:
+    VfsClose(A);
+    VfsClose(B);
+    return Rc;
+}
+
+STATIC INT RootUpdateCopyTree(VfsInode *SrcDir, VfsInode *DstDir,
+                              const CHAR *RelPrefix,
+                              UINT32 *Created, UINT32 *Updated,
+                              UINT32 *Skipped) {
+    if (!SrcDir || !DstDir) return INCORRECT_VALUE;
+
+    UINT64 Pos = 0;
+    CHAR Name[NAME_MAX + 1];
+    UINT32 NameLen = 0;
+    UINT32 Type = 0;
+
+    while (VfsReadDir(SrcDir, &Pos, Name, &NameLen, &Type) == SUCCESS) {
+        if (NameLen == 0) continue;
+        if ((NameLen == 1 && Name[0] == '.') ||
+            (NameLen == 2 && Name[0] == '.' && Name[1] == '.'))
+            continue;
+
+        Name[NameLen] = '\0';
+
+        CHAR RelPath[ROOTSETUP_MAX_PATH];
+        if (RelPrefix && RelPrefix[0]) {
+            SnPrintf(RelPath, sizeof(RelPath), "%s/%s", RelPrefix, Name);
+        } else {
+            SnPrintf(RelPath, sizeof(RelPath), "%s", Name);
+        }
+
+        if (Type == FT_DIR) {
+            VfsInode *SubDst = NULLPTR;
+            INT Rc = RootSetupEnsureDir(DstDir, Name, &SubDst);
+            if (Rc != SUCCESS) {
+                StdErrPrintf("updateroot: mkdir '%s' failed (%d)\n",
+                             RelPath, Rc);
+                return Rc;
+            }
+
+            VfsInode *SubSrc = NULLPTR;
+            Rc = VfsWalk(SrcDir, Name, &SubSrc);
+            if (Rc != SUCCESS) {
+                StdErrPrintf("updateroot: walk '%s' failed (%d)\n",
+                             RelPath, Rc);
+                VfsInodeUnref(SubDst);
+                return Rc;
+            }
+
+            Rc = RootUpdateCopyTree(SubSrc, SubDst, RelPath,
+                                    Created, Updated, Skipped);
+            VfsInodeUnref(SubSrc);
+            VfsInodeUnref(SubDst);
+            if (Rc != SUCCESS) return Rc;
+            continue;
+        }
+
+        if (Type != FT_REG_FILE) continue;
+
+        /* Is there a file with the same name in DstDir? */
+        VfsInode *DstFile = NULLPTR;
+        BOOL Exists = (VfsWalk(DstDir, Name, &DstFile) == SUCCESS);
+        if (Exists && DstFile->IMode != FT_REG_FILE) {
+            VfsInodeUnref(DstFile);
+            StdErrPrintf("updateroot: '%s' exists but is not a regular file\n",
+                         RelPath);
+            continue;
+        }
+        if (Exists) {
+            VfsInodeUnref(DstFile);
+        }
+
+        if (Exists) {
+            INT Eq = RootUpdateFilesEqual(SrcDir, Name, DstDir, Name);
+            if (Eq == 1) {
+                (*Skipped)++;
+                continue;   /* identical, nothing to do */
+            }
+            if (Eq < 0) {
+                StdErrPrintf("updateroot: cannot compare '%s', overwriting\n",
+                             RelPath);
+                /* Fall through to copy. */
+            }
+        }
+
+        /* Read source fully, then write to destination. We do this for
+         * both new files and changed files. */
+        VfsFile *Src = NULLPTR;
+        INT Rc = VfsOpen(SrcDir, Name, VFS_O_READ, &Src);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("updateroot: open '%s' failed (%d)\n", RelPath, Rc);
+            return Rc;
+        }
+
+        UINT64 Size = Src->FInode ? Src->FInode->ISize : 0;
+        if (Size > 64 * 1024 * 1024) {
+            VfsClose(Src);
+            StdErrPrintf("updateroot: '%s' too large (%llu)\n",
+                         RelPath, Size);
+            return NO_MEMORY;
+        }
+
+        UINT8 *Buf = NULLPTR;
+        if (Size > 0) {
+            Buf = (UINT8 *)MemoryAllocate((USIZE)Size);
+            if (!Buf) {
+                VfsClose(Src);
+                return NO_MEMORY;
+            }
+            UINT32 Got = 0;
+            Rc = VfsRead(Src, Buf, (UINT32)Size, &Got);
+            VfsClose(Src);
+            if (Rc != SUCCESS || Got != Size) {
+                MemoryFree(Buf);
+                StdErrPrintf("updateroot: read '%s' failed (%d, %u/%llu)\n",
+                             RelPath, Rc, Got, Size);
+                return IO_ERROR;
+            }
+        } else {
+            VfsClose(Src);
+        }
+
+        Rc = RootSetupWriteFile(DstDir, Name, Buf, (UINT32)Size);
+        if (Buf) MemoryFree(Buf);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("updateroot: write '%s' failed (%d)\n", RelPath, Rc);
+            return Rc;
+        }
+
+        if (Exists) (*Updated)++;
+        else        (*Created)++;
+    }
+
+    return SUCCESS;
+}
+
+STATIC INT CmdDiskMgrUpdateRoot(INT ArgC, const CHAR *ArgV[]) {
+    if (ArgC < 3) {
+        StdErrPrintf("Usage: diskmgr updateroot <volume>\n");
+        StdErrPrintf("  <volume> = disk or partition (SATA0, SATA0:2, ...)\n");
+        StdErrPrintf("  Copies only new or changed files from USER into /bin.\n");
+        StdErrPrintf("  Files removed from USER are left in place.\n");
+        return -1;
+    }
+
+    const CHAR *Name = ArgV[2];
+
+    Disk *D = NULLPTR;
+    Partition *P = NULLPTR;
+    if (CmdResolveVolume(Name, &D, &P) == 0) {
+        StdErrPrintf("Volume not found: %s\n", Name);
+        return -1;
+    }
+
+    if (!D->Write) {
+        StdErrPrintf("%s is read-only\n", D->Name);
+        return -1;
+    }
+
+    UINT64 StartLba    = P ? P->StartLba    : 0;
+    UINT64 SectorCount = P ? P->SectorCount : D->SectorCount;
+
+    /* 1. USER must be registered. */
+    Disk *UserDisk = DiskMgrFindDisk("USER");
+    if (!UserDisk) {
+        StdErrPrintf("updateroot: 'USER' is not registered\n");
+        StdErrPrintf("updateroot: did you boot with 'nomountuser'?\n");
+        return NOT_FOUND;
+    }
+    if (!UserDisk->Read) {
+        StdErrPrintf("updateroot: 'USER' has no read handler\n");
+        return DEVICE_INVALID;
+    }
+
+    /* 2. Mount USER if needed. Never unmount. */
+    VfsInode *UserRoot = NULLPTR;
+    CHAR UserProbe[] = "USER::/";
+    if (VfsWalk(VfsRootInode, UserProbe, &UserRoot) != SUCCESS) {
+        INT Rc = VfsMountExNoCd("iso9660", UserDisk, 0,
+                                UserDisk->SectorCount, "USER", &UserRoot);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("updateroot: cannot mount USER (%d)\n", Rc);
+            return Rc;
+        }
+    }
+
+    /* 3. Mount target if needed. */
+    const CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
+    if (!FsName) {
+        StdErrPrintf("updateroot: cannot detect FS on %s at LBA %llu\n",
+                     D->Name, StartLba);
+        VfsInodeUnref(UserRoot);
+        return NOT_FOUND;
+    }
+
+    VfsInode *DstRoot = NULLPTR;
+    BOOL WeMountedDst = FALSE;
+
+    CHAR DstProbe[DRIVE_NAME_MAX + 4];
+    SnPrintf(DstProbe, sizeof(DstProbe), "%s::/", D->Name);
+
+    if (VfsWalk(VfsRootInode, DstProbe, &DstRoot) == SUCCESS) {
+        StdOutPrintf("updateroot: %s already mounted, reusing\n", D->Name);
+    } else {
+        if (!D->Read) {
+            StdErrPrintf("updateroot: %s has no Read handler\n", D->Name);
+            VfsInodeUnref(UserRoot);
+            return DEVICE_INVALID;
+        }
+
+        INT Rc = VfsMountExNoCd(FsName, D, StartLba, SectorCount,
+                                NULLPTR, &DstRoot);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("updateroot: VfsMountEx(%s) failed (%d)\n",
+                         FsName, Rc);
+            VfsInodeUnref(UserRoot);
+            return Rc;
+        }
+        WeMountedDst = TRUE;
+    }
+
+    /* 4. Ensure /bin exists. */
+    VfsInode *BinDir = NULLPTR;
+    INT Rc = RootSetupEnsureDir(DstRoot, "bin", &BinDir);
+    if (Rc != SUCCESS) {
+        StdErrPrintf("updateroot: cannot create /bin (%d)\n", Rc);
+        goto done;
+    }
+
+    /* 5. Walk USER, copy only new or changed files into /bin. */
+    UINT32 Created = 0;
+    UINT32 Updated = 0;
+    UINT32 Skipped = 0;
+
+    Rc = RootUpdateCopyTree(UserRoot, BinDir, "",
+                            &Created, &Updated, &Skipped);
+    if (Rc != SUCCESS) {
+        StdErrPrintf("updateroot: copy failed (%d)\n", Rc);
+        goto done;
+    }
+
+    StdOutPrintf("updateroot: %u created, %u updated, %u unchanged\n",
+                  Created, Updated, Skipped);
+
+done:
+    if (BinDir) VfsInodeUnref(BinDir);
+    VfsInodeUnref(DstRoot);
+
+    if (WeMountedDst) VfsUnmountDrive(D->Name);
+
+    VfsInodeUnref(UserRoot);
+
+    if (Rc == SUCCESS) {
+        StdOutPrintf("updateroot: done\n");
         return 0;
     }
     return -1;
@@ -1226,6 +1555,7 @@ STATIC VOID CmdDiskMgrHelp(VOID) {
     StdOutPrintf("  diskmgr rename <volume> <new_name>  Shortcut for set disk_name\n");
     StdOutPrintf("  diskmgr setroot <volume>            Shortcut for set is_root=1\n");
     StdOutPrintf("  diskmgr rootsetup <volume>          Setup root filesystem\n");
+    StdOutPrintf("  diskmgr updateroot <volume>         Update root filesystem (add-only)\n");
     StdOutPrintf("  diskmgr unsetroot <volume>          Shortcut for set is_root=0\n");
     StdOutPrintf("\n");
     StdOutPrintf("  diskmgr help                        Show this help\n");
@@ -1300,6 +1630,9 @@ INT CmdDiskMgrHandler(INT ArgC, const CHAR *ArgV[]) {
     }
     if (StrCmp(SubCmd, "unsetroot") == 0) {
         return CmdDiskMgrUnsetRoot(ArgC, ArgV);
+    }
+    if (StrCmp(SubCmd, "updateroot") == 0 || StrCmp(SubCmd, "update") == 0) {
+        return CmdDiskMgrUpdateRoot(ArgC, ArgV);
     }
     if (StrCmp(SubCmd, "help") == 0 ||
         StrCmp(SubCmd, "-h") == 0 ||

@@ -138,6 +138,40 @@ STATIC VOID ReadSectorWordsTo(UINT16 Base, UINT16 AlignedWords[256]) {
         AlignedWords[I] = Inw(Base + PATA_DATA);
 }
 
+STATIC VOID PataRemoveFromQueue(PataDrive *Drive, PataRequest *Req) {
+    SpinLock *Lock;
+    PataRequest **Queue;
+    PataRequest **Tail;
+
+    if (Drive->Channel == PATA_CHANNEL_PRIMARY) {
+        Lock = &GPrimaryQueueLock;
+        Queue = &PrimaryRequestQueue;
+        Tail = &PrimaryRequestTail;
+    } else {
+        Lock = &GSecondaryQueueLock;
+        Queue = &SecondaryRequestQueue;
+        Tail = &SecondaryRequestTail;
+    }
+
+    SpinLockAcquire(Lock);
+    PataRequest **Prev = Queue;
+    while (*Prev) {
+        if (*Prev == Req) {
+            *Prev = Req->Next;
+            if (*Tail == Req) {
+                *Tail = NULLPTR;
+                PataRequest *It = *Queue;
+                while (It && It->Next) It = It->Next;
+                *Tail = It;
+            }
+            Req->Next = NULLPTR;
+            break;
+        }
+        Prev = &(*Prev)->Next;
+    }
+    SpinLockRelease(Lock);
+}
+
 /* ============================================================================
  * PRDT MANAGEMENT
  * ============================================================================ */
@@ -727,6 +761,8 @@ STATIC INT PataDmaTransfer(PataDrive *Drive, PataRequest *Req) {
     if (Req->Count > MAX_DMA_SECTORS)
         RETURN(INCORRECT_VALUE);
 
+    UINTPTR F = SpinLockAcquireIrq(&Drive->DriveLock);
+
     Req->Prdt = PataAllocPrdt(Req->Buffer, Req->Count, &Req->PrdtPhys);
     if (!Req->Prdt)
         RETURN(NO_MEMORY);
@@ -766,6 +802,7 @@ STATIC INT PataDmaTransfer(PataDrive *Drive, PataRequest *Req) {
         UINT8 BmsrStatus = Inb(Drive->BusMasterBase + BMSR);
 
         if (BmsrStatus & BMSR_ERROR) {
+            SpinLockReleaseIrq(&Drive->DriveLock, F);
             PataFreePrdt(Req->Prdt);
             Req->Prdt = NULLPTR;
             RETURN(DEVICE_ERROR);
@@ -775,6 +812,7 @@ STATIC INT PataDmaTransfer(PataDrive *Drive, PataRequest *Req) {
             Outb(Drive->BusMasterBase + BMCR, Bmcr | BMCR_START);
             Req->DmaActive = TRUE;
             Drive->DmaInProgress = TRUE;
+            SpinLockReleaseIrq(&Drive->DriveLock, F);
             RETURN(SUCCESS);
         }
 
@@ -782,6 +820,7 @@ STATIC INT PataDmaTransfer(PataDrive *Drive, PataRequest *Req) {
             IoDelay(Drive->CtrlPort);
     }
 
+    SpinLockReleaseIrq(&Drive->DriveLock, F);
     PataFreePrdt(Req->Prdt);
     Req->Prdt = NULLPTR;
     RETURN(TIMEOUT);
@@ -894,6 +933,8 @@ STATIC VOID PataCompleteIrqRequest(PataDrive *Drive) {
 
     Outb(Drive->BusMasterBase + BMSR, Bmsr | BMSR_INTR | BMSR_ERROR);
     Req->Completed = TRUE;
+    __sync_synchronize();
+    if (Req->Task) TaskWakeup(Req->Task);
 }
 
 /* ============================================================================
@@ -947,6 +988,7 @@ INT PataReadSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
     Req->DmaActive = FALSE;
     Req->Result = -1;
     Req->Prdt = NULLPTR;
+    Req->Task = GetCurrentTask();
     SpinLockInit(&Req->Lock);
 
     /* ATAPI — always synchronously via PIO PACKET */
@@ -964,6 +1006,15 @@ INT PataReadSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
     }
 
     PataQueueRequest(Drive, Req);
+
+    Result = PataDmaTransfer(Drive, Req);
+    if (Result != 0) {
+        PataRemoveFromQueue(Drive, Req);
+        Req->Result = PataPioReadSectors(Drive, Lba, Count, Buffer);
+        Req->Completed = TRUE;
+        return Req->Result;
+    }
+
     RETURN(SUCCESS);
 }
 
@@ -987,6 +1038,7 @@ INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
     Req->DmaActive = FALSE;
     Req->Result = -1;
     Req->Prdt = NULLPTR;
+    Req->Task = GetCurrentTask();
     SpinLockInit(&Req->Lock);
 
     INT Result = PataDmaTransfer(Drive, Req);
@@ -997,6 +1049,15 @@ INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
     }
 
     PataQueueRequest(Drive, Req);
+
+    Result = PataDmaTransfer(Drive, Req);
+    if (Result != 0) {
+        PataRemoveFromQueue(Drive, Req);
+        Req->Result = PataPioReadSectors(Drive, Lba, Count, Buffer);
+        Req->Completed = TRUE;
+        return Req->Result;
+    }
+
     RETURN(SUCCESS);
 }
 
@@ -1005,24 +1066,38 @@ INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
  * ============================================================================ */
 
 INT PataWaitRequest(PataRequest *Req, UINT32 TimeoutMs) {
-    if (!Req)
-        RETURN(DEVICE_INVALID);
-
-    if (Req->Completed)
-        return Req->Result;
+    if (!Req) RETURN(DEVICE_INVALID);
+    if (Req->Completed) return Req->Result;
 
     UINT64 StartTicks = TimerTicks();
     UINT64 TimeoutTicks = (UINT64)TimeoutMs * TimerFreq() / 1000;
 
-    while (!Req->Completed) {
+    for (;;) {
         if (TimeoutMs > 0 && (TimerTicks() - StartTicks) >= TimeoutTicks) {
+            if (Req->DmaActive) {
+                UINT64 DmaStart = TimerTicks();
+                UINT64 DmaTimeout = (UINT64)PATA_DMA_TIMEOUT_MS * TimerFreq() / 1000;
+                while (!Req->Completed && (TimerTicks() - DmaStart) < DmaTimeout) {
+                    LocalInterruptsDisable();
+                    if (Req->Completed) {
+                        LocalInterruptsEnable();
+                        break;
+                    }
+                    TaskBlock();
+                }
+                if (Req->Completed) return Req->Result;
+            }
             PataCancelRequest(Req);
             return -TIMEOUT;
         }
-        /* sti; pause; cli — so that IRQ can set Completed */
-        __asm__ volatile ("sti; pause; cli" ::: "memory");
-    }
 
+        LocalInterruptsDisable();
+        if (Req->Completed) {
+            LocalInterruptsEnable();
+            break;
+        }
+        TaskBlock();
+    }
     return Req->Result;
 }
 
@@ -1035,6 +1110,9 @@ INT PataCancelRequest(PataRequest *Req) {
 
     if (Req->DmaActive) {
         Req->Result = CANCELED;
+        Req->Completed = TRUE;
+        __sync_synchronize();
+        if (Req->Task) TaskWakeup(Req->Task);
     } else {
         Req->Completed = TRUE;
         Req->Result = CANCELED;

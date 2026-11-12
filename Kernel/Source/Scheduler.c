@@ -337,7 +337,14 @@ VOID SchedulerInit(VOID) {
     InitTask.OnRunQueue = FALSE;   /* let's put it in PRQ in SchedulerInitPerCpu */
     InitTask.Cpu = 0;
     InitTask.CpuAffinity = 0;
-
+    InitTask.Uid  = UID_ROOT;
+    InitTask.Gid  = GID_ROOT;
+    InitTask.Euid = UID_ROOT;
+    InitTask.Egid = GID_ROOT;
+    InitTask.Suid = UID_ROOT;
+    InitTask.Sgid = GID_ROOT;
+    InitTask.GroupCount = 1;
+    InitTask.Groups[0]  = GID_ROOT;
     InitTask.StdoutObj  = StdIoGetDefaultConsole();
     InitTask.StderrObj  = StdIoGetDefaultConsole();
     InitTask.StdwarnObj = StdIoGetDefaultConsole();
@@ -507,6 +514,31 @@ STATIC VOID InheritStdChannels(Task *T) {
     FdSetupStdio(&T->Fds, T->StdinObj, T->StdoutObj, T->StderrObj);
 } 
 
+STATIC VOID InheritCredentials(Task *T) {
+    Task *Parent = GetCurrentTask();
+    if (Parent) {
+        T->Uid  = Parent->Uid;
+        T->Gid  = Parent->Gid;
+        T->Euid = Parent->Euid;
+        T->Egid = Parent->Egid;
+        T->Suid = Parent->Suid;
+        T->Sgid = Parent->Sgid;
+        T->GroupCount = Parent->GroupCount;
+        for (UINT32 I = 0; I < Parent->GroupCount && I < USER_MAX_GROUPS_PER_TASK; I++) {
+            T->Groups[I] = Parent->Groups[I];
+        }
+    } else {
+        T->Uid  = UID_ROOT;
+        T->Gid  = GID_ROOT;
+        T->Euid = UID_ROOT;
+        T->Egid = GID_ROOT;
+        T->Suid = UID_ROOT;
+        T->Sgid = GID_ROOT;
+        T->GroupCount = 1;
+        T->Groups[0]  = GID_ROOT;
+    }
+}
+
 INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
     if (!Entry) return -1;
     if (StackSize == 0) StackSize = KSTACK_SIZE;
@@ -524,6 +556,8 @@ INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
     MemSet(T, 0, sizeof(Task));
     MemCpy(T->FpuState, InitTask.FpuState, sizeof(T->FpuState));
     T->Pid = (INT)__sync_fetch_and_add(&NextPid, 1);
+    Task *Parent = GetCurrentTask();
+    T->ParentPid = (Parent && Parent != &InitTask) ? Parent->Pid : 0;
     T->State = TASK_READY;
     T->KernelStack = KStack;
     T->KernelStackSize = KSize;
@@ -532,7 +566,7 @@ INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
     StrnCpy(T->Name, Name ? Name : "unknown", sizeof(T->Name) - 1);
 
     InheritStdChannels(T);
-
+    InheritCredentials(T);
     TaskInitCfsFields(T);
 
     UINT64 Top = KernelStackTop(T);
@@ -553,6 +587,26 @@ INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
     SpinLockReleaseIrq(&P->RunQueueLock, F);
 
     return T->Pid;
+}
+
+INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name, VOID *UserData) {
+    INT Pid = TaskCreate(Entry, StackSize, Name);
+    if (Pid < 0) return Pid;
+
+    UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
+    if (TaskRing) {
+        Task *It = TaskRing->Next;
+        do {
+            if (It->Pid == Pid) {
+                It->UserData = UserData;
+                break;
+            }
+            It = It->Next;
+        } while (It != TaskRing->Next);
+    }
+    SpinLockReleaseIrq(&GSchedLock, F);
+
+    return Pid;
 }
 
 INT UserTaskCreate(const VOID *Image,
@@ -578,6 +632,7 @@ INT UserTaskCreate(const VOID *Image,
     MemCpy(T->FpuState, InitTask.FpuState, sizeof(T->FpuState));
 
     InheritStdChannels(T);
+    InheritCredentials(T);
 
     USIZE KSize = 0;
     VOID *KStack = AllocKernelStack(KernelStackSize, &KSize);
@@ -619,6 +674,8 @@ INT UserTaskCreate(const VOID *Image,
     }
 
     T->Pid = (INT)__sync_fetch_and_add(&NextPid, 1);
+    Task *Parent = GetCurrentTask();
+    T->ParentPid = (Parent && Parent != &InitTask) ? Parent->Pid : 0;
     T->State = TASK_READY;
     T->KernelStack = KStack;
     T->KernelStackSize = KSize;
@@ -677,6 +734,8 @@ INT UserTaskCreateFromPageTable(UINT64 *Pml4,
     }
 
     T->Pid = (INT)__sync_fetch_and_add(&NextPid, 1);
+    Task *Parent = GetCurrentTask();
+    T->ParentPid = (Parent && Parent != &InitTask) ? Parent->Pid : 0;
     T->State = TASK_READY;
     T->KernelStack = KStack;
     T->KernelStackSize = KSize;
@@ -685,7 +744,7 @@ INT UserTaskCreateFromPageTable(UINT64 *Pml4,
     StrnCpy(T->Name, Name ? Name : "user", sizeof(T->Name) - 1);
 
     InheritStdChannels(T);
-
+    InheritCredentials(T);
     TaskInitCfsFields(T);
 
     if (HeapStart == 0) HeapStart = USER_HEAP_START;

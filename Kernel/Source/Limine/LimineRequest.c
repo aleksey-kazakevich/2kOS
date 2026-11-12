@@ -64,3 +64,13 @@ struct limine_mp_request mp_req = {
     .response = NULLPTR,
     .flags = 0
 };
+
+__attribute__((section(".limine_reqs"), used))
+struct limine_paging_mode_request paging_req = {
+    .id       = LIMINE_PAGING_MODE_REQUEST_ID,
+    .revision = 0,
+    .response = NULLPTR,
+    .mode     = LIMINE_PAGING_MODE_X86_64_5LVL,   // what we ask for
+    .max_mode = LIMINE_PAGING_MODE_X86_64_5LVL,   // upper bound
+    .min_mode = LIMINE_PAGING_MODE_X86_64_4LVL,   // lower bound
+};

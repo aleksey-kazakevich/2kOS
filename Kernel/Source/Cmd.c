@@ -131,6 +131,42 @@ CmdCommand* CmdFind(const CHAR *Name) {
     return NULLPTR;
 }
 
+INT CmdExecuteParts(INT ArgC, const CHAR *ArgV[]) {
+    if (!GInitialized || !ArgV || ArgC <= 0) RETURN(NO_OBJECT);
+
+    /* Builtin command? */
+    CmdCommand *Cmd = CmdFind(ArgV[0]);
+    if (Cmd) {
+        return Cmd->Handler(ArgC, ArgV);
+    }
+
+    /*
+     * Not a builtin — resolve ArgV[0] through PATH and dispatch
+     * through "run" so ELF loading stays in one place.
+     */
+    CHAR ElfPath[PATH_MAX];
+    if (EnvResolveExec(ArgV[0], ElfPath, sizeof(ElfPath)) != SUCCESS) {
+        StdErrPrintf("command not found: %s\n", ArgV[0]);
+        RETURN(NOT_FOUND);
+    }
+
+    CmdCommand *Run = CmdFind("run");
+    if (!Run) {
+        StdErrPrintf("internal: 'run' command not registered\n");
+        RETURN(NOT_FOUND);
+    }
+
+    const CHAR *RunArgV[16];
+    INT RunArgC = 0;
+    RunArgV[RunArgC++] = "run";
+    RunArgV[RunArgC++] = ElfPath;
+    for (INT I = 1; I < ArgC && RunArgC < 16; I++) {
+        RunArgV[RunArgC++] = ArgV[I];
+    }
+
+    return Run->Handler(RunArgC, RunArgV);
+}
+
 INT CmdExecute(const CHAR *CmdLine) {
     if (!GInitialized || !CmdLine) RETURN(NO_OBJECT);
     if (!CmdLine[0]) RETURN(SUCCESS);
@@ -144,43 +180,7 @@ INT CmdExecute(const CHAR *CmdLine) {
     INT ArgC = CmdParseArguments(Buffer, ArgV, 16);
     if (ArgC <= 0) RETURN(INCORRECT_VALUE);
 
-    /* Builtin command? */
-    CmdCommand *Cmd = CmdFind(ArgV[0]);
-    if (Cmd) {
-        INT Result = Cmd->Handler(ArgC, ArgV);
-        CmdFreeArguments(ArgC, ArgV);
-        return Result;
-    }
-
-    /*
-     * Not a builtin — resolve ArgV[0] through PATH
-     * (set by /etc/env.conf), then fall back to cwd.
-     */
-    CHAR ElfPath[PATH_MAX];
-    if (EnvResolveExec(ArgV[0], ElfPath, sizeof(ElfPath)) != SUCCESS) {
-        StdErrPrintf("command not found: %s\n", ArgV[0]);
-        CmdFreeArguments(ArgC, ArgV);
-        RETURN(NOT_FOUND);
-    }
-
-    /* Dispatch through "run" so ELF loading stays in one place. */
-    CmdCommand *Run = CmdFind("run");
-    if (!Run) {
-        StdErrPrintf("internal: 'run' command not registered\n");
-        CmdFreeArguments(ArgC, ArgV);
-        RETURN(NOT_FOUND);
-    }
-
-    const CHAR *RunArgV[16];
-    INT RunArgC = 0;
-    RunArgV[RunArgC++] = "run";
-    RunArgV[RunArgC++] = ElfPath;
-    for (INT I = 1; I < ArgC && RunArgC < 16; I++) {
-        RunArgV[RunArgC++] = ArgV[I];
-    }
-
-    INT Result = Run->Handler(RunArgC, RunArgV);
-
+    INT Result = CmdExecuteParts(ArgC, ArgV);
     CmdFreeArguments(ArgC, ArgV);
     return Result;
 }

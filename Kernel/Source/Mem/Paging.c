@@ -8,19 +8,19 @@
 #include <Return.h>
 
 // ============================================================================
-// Paging status
+// Global state
 // ============================================================================
 
 STATIC PagingState GPagingState = {
-    .Level = PAGING_LEVEL_4,
-    .RootTable = NULLPTR,
+    .Level       = PAGING_LEVEL_4,
+    .RootTable   = NULLPTR,
     .Initialized = FALSE
 };
 
 STATIC SpinLock GPagingLock;
 
 // ============================================================================
-// Helper functions for working with tables (under GPagingLock)
+// Internal helpers
 // ============================================================================
 
 STATIC UINT64 *AllocTablePage(UINT64 *PhysOut) {
@@ -30,31 +30,60 @@ STATIC UINT64 *AllocTablePage(UINT64 *PhysOut) {
     UINT64 PhysAddr = (UINT64)Phys & PAGE_MASK;
     UINT64 *Virt = (UINT64 *)PhysToVirt(PhysAddr);
     MemSet(Virt, 0, PAGE_SIZE);
+
     if (PhysOut) *PhysOut = PhysAddr;
     return Virt;
 }
 
-STATIC UINT64* GetNextLevel(UINT64 *Table, UINT64 Index, UINT64 Flags, BOOL Allocate) {
+// Propagate the USER bit down through every existing intermediate table
+// so that the CPU allows user-mode access to the leaf.
+STATIC VOID MarkUserPath(UINT64 *Table, UINT64 EntryIndex) {
+    if (Table[EntryIndex] & PTE_PRESENT) {
+        Table[EntryIndex] |= PTE_USER;
+    }
+}
+
+// Returns the next-level table, allocating it if needed and if Allocate.
+//
+// On huge-page split:
+//   - the intermediate table entry is rewritten as a table pointer,
+//   - every 4K leaf is filled with the original huge page's flags,
+//   - the original huge mapping's TLB entries are invalidated across
+//     the whole huge range (see SplitHugePage for details).
+//
+// The function does NOT modify TLB; the caller (PagingMapPageLocked) is
+// responsible for invalidation because it knows the final virtual address.
+STATIC UINT64* GetNextLevel(UINT64 *Table, UINT64 Index, UINT64 WalkFlags,
+                            BOOL Allocate, BOOL *OutWasSplit) {
+    if (OutWasSplit) *OutWasSplit = FALSE;
+
     UINT64 Entry = Table[Index];
-    UINT64 Walk = (Flags & (PTE_PRESENT | PTE_WRITABLE | PTE_USER)) | PTE_PRESENT | PTE_WRITABLE;
 
     if (Entry & PTE_HUGE) {
         if (!Allocate) return NULLPTR;
 
         UINT64 HugePhys = Entry & HUGE_PAGE_MASK;
-        UINT64 PtFlags = (Entry & ~HUGE_PAGE_MASK & ~PTE_HUGE) | PTE_PRESENT | PTE_WRITABLE;
-        PtFlags |= (Entry & (PTE_USER | PTE_NO_EXEC));
+
+        // Preserve all meaningful leaf flags; drop bits that are part of
+        // the huge physical address (12..20 for 2MB, 12..29 for 1GB).
+        UINT64 LeafFlags = PTE_PRESENT;
+        LeafFlags |= (Entry & (PTE_WRITABLE | PTE_USER | PTE_WRITE_THROUGH |
+                               PTE_CACHE_DISABLE | PTE_GLOBAL |
+                               PTE_NO_EXEC | PTE_DIRTY | PTE_ACCESSED));
 
         UINT64 PtPhys = 0;
         UINT64 *Pt = AllocTablePage(&PtPhys);
         if (!Pt) return NULLPTR;
 
-        for (INT I = 0; I < 512; I++) {
-            UINT64 PagePhys = HugePhys + (UINT64)I * PAGE_SIZE;
-            Pt[I] = PagePhys | PtFlags;
+        for (UINT64 I = 0; I < 512; I++) {
+            Pt[I] = (HugePhys + I * PAGE_SIZE) | LeafFlags;
         }
 
-        Table[Index] = (PtPhys & PAGE_MASK) | (PtFlags & ~PTE_HUGE);
+        // Intermediate entry becomes a pointer to the fresh PT.
+        Table[Index] = (PtPhys & PAGE_MASK) |
+                       (WalkFlags & ~PTE_HUGE);
+
+        if (OutWasSplit) *OutWasSplit = TRUE;
         return Pt;
     }
 
@@ -65,18 +94,111 @@ STATIC UINT64* GetNextLevel(UINT64 *Table, UINT64 Index, UINT64 Flags, BOOL Allo
         UINT64 *Virt = AllocTablePage(&Phys);
         if (!Virt) return NULLPTR;
 
-        Table[Index] = (Phys & PAGE_MASK) | Walk;
+        Table[Index] = (Phys & PAGE_MASK) | WalkFlags;
         return Virt;
     }
 
-    if ((Walk & PTE_USER) && !(Entry & PTE_USER))
+    // Table already exists. If the caller wants USER access, OR it in.
+    if ((WalkFlags & PTE_USER) && !(Entry & PTE_USER)) {
         Table[Index] = Entry | PTE_USER;
+    }
 
-    return (UINT64 *)PhysToVirtPtr((VOID *)(Entry & PAGE_MASK));
+    return (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
+}
+
+// Walk from the root to the PT for VirtAddr, allocating intermediates.
+// Returns the PT pointer. *OutWasSplit is set if any huge page was split
+// along the path (caller must flush the whole huge range).
+STATIC UINT64* WalkToPtLocked(UINT64 *RootTable, UINT64 VirtAddr,
+                              UINT64 WalkFlags, BOOL *OutWasSplit) {
+    BOOL SplitAny = FALSE;
+    BOOL SplitHere = FALSE;
+
+    UINT64 *Table = RootTable;
+
+    // Optional PML5 level.
+    if (PagingIs5Level()) {
+        Table = GetNextLevel(Table, PML5_INDEX_5(VirtAddr),
+                             WalkFlags, TRUE, &SplitHere);
+        if (!Table) return NULLPTR;
+        SplitAny |= SplitHere;
+    }
+
+    Table = GetNextLevel(Table, PagingPml4Index(VirtAddr),
+                         WalkFlags, TRUE, &SplitHere);
+    if (!Table) return NULLPTR;
+    SplitAny |= SplitHere;
+
+    Table = GetNextLevel(Table, PDPT_INDEX_4(VirtAddr),
+                         WalkFlags, TRUE, &SplitHere);
+    if (!Table) return NULLPTR;
+    SplitAny |= SplitHere;
+
+    Table = GetNextLevel(Table, PD_INDEX_4(VirtAddr),
+                         WalkFlags, TRUE, &SplitHere);
+    if (!Table) return NULLPTR;
+    SplitAny |= SplitHere;
+
+    if (OutWasSplit) *OutWasSplit = SplitAny;
+    return Table;
+}
+
+// Lookup PT entries in a way that works on either level count and returns
+// the whole chain for diagnostics / invalidation.
+typedef struct {
+    UINT64 *Pml5;      // NULL in 4-level mode
+    UINT64 *Pml4;
+    UINT64 *Pdpt;
+    UINT64 *Pd;
+    UINT64 *Pt;
+    UINT64  Entry;
+} PageWalk;
+
+STATIC BOOL WalkExisting(UINT64 *RootTable, UINT64 VirtAddr, PageWalk *Out) {
+    if (!RootTable || !Out) return FALSE;
+    MemSet(Out, 0, sizeof(*Out));
+
+    UINT64 *Table = RootTable;
+
+    if (PagingIs5Level()) {
+        Out->Pml5 = Table;
+        UINT64 E = Table[PML5_INDEX_5(VirtAddr)];
+        if (!(E & PTE_PRESENT)) return FALSE;
+        Table = (UINT64*)PhysToVirtPtr((VOID*)(E & PAGE_MASK));
+    }
+
+    Out->Pml4 = Table;
+    UINT64 E4 = Table[PagingPml4Index(VirtAddr)];
+    if (!(E4 & PTE_PRESENT)) return FALSE;
+    Table = (UINT64*)PhysToVirtPtr((VOID*)(E4 & PAGE_MASK));
+
+    Out->Pdpt = Table;
+    UINT64 E3 = Table[PDPT_INDEX_4(VirtAddr)];
+    if (!(E3 & PTE_PRESENT)) return FALSE;
+    if (E3 & PTE_HUGE) {                 // 1GB page
+        Out->Entry = E3;
+        return TRUE;
+    }
+    Table = (UINT64*)PhysToVirtPtr((VOID*)(E3 & PAGE_MASK));
+
+    Out->Pd = Table;
+    UINT64 E2 = Table[PD_INDEX_4(VirtAddr)];
+    if (!(E2 & PTE_PRESENT)) return FALSE;
+    if (E2 & PTE_HUGE) {                 // 2MB page
+        Out->Entry = E2;
+        return TRUE;
+    }
+    Table = (UINT64*)PhysToVirtPtr((VOID*)(E2 & PAGE_MASK));
+
+    Out->Pt = Table;
+    UINT64 E1 = Table[PT_INDEX_4(VirtAddr)];
+    if (!(E1 & PTE_PRESENT)) return FALSE;
+    Out->Entry = E1;
+    return TRUE;
 }
 
 // ============================================================================
-// PagingInit — before SMP, without the lock
+// Initialization
 // ============================================================================
 
 VOID PagingInit(VOID) {
@@ -84,19 +206,35 @@ VOID PagingInit(VOID) {
 
     SpinLockInit(&GPagingLock);
 
+    // ---- Read current CR3 / CR4 ----
     UINT64 CR3;
     __asm__ volatile("mov %%cr3, %0" : "=r"(CR3));
     UINT64 *CurrentRoot = (UINT64*)PhysToVirtPtr((VOID*)(CR3 & PAGE_MASK));
 
-    GPagingState.Level = PAGING_LEVEL_4;
-    GPagingState.RootTable = CurrentRoot;
+    UINT64 Cr4   = ReadCr4();
+    BOOL   La57  = (Cr4 & (1ULL << 12)) != 0;   // CR4.LA57
 
-    UINT64 Cr4 = ReadCr4();
-    if (Cr4 & (1ULL << 12)) {
-        Cr4 &= ~(1ULL << 12);
-        WriteCr4(Cr4);
+    // ---- What does Limine say? ----
+    UINT64 LimineMode = LimineGetPagingMode();   // 0=4lvl, 1=5lvl, ~0=not answered
+
+    // ---- What does the CPU advertise? ----
+    UINT32 Eax, Ebx, Ecx, Edx;
+    Cpuid(0, &Eax, &Ebx, &Ecx, &Edx);
+    UINT32 MaxLeaf = Eax;
+    BOOL   CpuHasLa57 = FALSE;
+    if (MaxLeaf >= 7) {
+        Cpuid(7, &Eax, &Ebx, &Ecx, &Edx);
+        CpuHasLa57 = (Ecx & (1U << 16)) != 0;
     }
 
+    // ---- Determine active level ----
+    // Trust CR4.LA57: it reflects the hardware state right now.
+    // If Limine asked for 5-level but the CPU can't do it, CR4.LA57 will be 0
+    // and we correctly stay in 4-level mode.
+    GPagingState.Level     = La57 ? PAGING_LEVEL_5 : PAGING_LEVEL_4;
+    GPagingState.RootTable = CurrentRoot;
+
+    // ---- CPU features ----
     CpuEnableSmep();
     CpuEnableUmip();
     if (CpuHasAvx()) CpuEnableXsave();
@@ -105,97 +243,138 @@ VOID PagingInit(VOID) {
 }
 
 // ============================================================================
-// Getters (read-only)
+// Getters / switch
 // ============================================================================
 
 UINT64 *PagingGetKernelRoot(VOID) { return GPagingState.RootTable; }
-UINT8 PagingGetLevel(VOID) { return GPagingState.Level; }
+UINT8   PagingGetLevel(VOID)      { return GPagingState.Level; }
 
 VOID PagingSwitch(UINT64 *RootTable) {
     if (!RootTable) RootTable = PagingGetKernelRoot();
     if (!RootTable) return;
 
-    UINT64 WantPhys = (UINT64)VirtToPhysPtr(RootTable) & PAGE_MASK;
-    UINT64 CurPhys = ReadCr3() & PAGE_MASK;
+    UINT64 WantPhys = VirtToPhys((UINT64)RootTable) & PAGE_MASK;
+    UINT64 CurPhys  = ReadCr3() & PAGE_MASK;
     if (WantPhys == CurPhys) return;
 
     WriteCr3(WantPhys);
 }
 
 // ============================================================================
-// Lookup — read-only, without the lock
+// Extended lookup
 // ============================================================================
 
+PagingLookupResult PagingLookupVirtEx(UINT64 *RootTable, UINT64 VirtAddr) {
+    PagingLookupResult R;
+    MemSet(&R, 0, sizeof(R));
+    if (!RootTable) return R;
+
+    PageWalk W;
+    if (!WalkExisting(RootTable, VirtAddr, &W)) return R;
+
+    UINT64 Entry = W.Entry;
+
+    if (W.Pt) {
+        R.Phys     = (Entry & PAGE_MASK) + (VirtAddr & (PAGE_SIZE - 1));
+        R.Flags    = Entry & ~PAGE_MASK;
+        R.PageSize = PAGE_SIZE;
+        R.Present  = TRUE;
+        return R;
+    }
+
+    if (W.Pd && (Entry & PTE_HUGE)) {
+        R.Phys     = (Entry & HUGE_PAGE_MASK) + (VirtAddr & (PAGE_SIZE_2M - 1));
+        R.Flags    = Entry & ~HUGE_PAGE_MASK;
+        R.PageSize = PAGE_SIZE_2M;
+        R.Present  = TRUE;
+        return R;
+    }
+
+    if (W.Pdpt && (Entry & PTE_HUGE)) {
+        R.Phys     = (Entry & HUGE_PAGE_MASK) + (VirtAddr & (PAGE_SIZE_1G - 1));
+        R.Flags    = Entry & ~HUGE_PAGE_MASK;
+        R.PageSize = PAGE_SIZE_1G;
+        R.Present  = TRUE;
+        return R;
+    }
+
+    return R;
+}
+
 UINT64 PagingLookupVirt(UINT64 *RootTable, UINT64 VirtAddr) {
-    UINT64 *Pdpt, *Pdir, *Ptbl, Entry;
+    PagingLookupResult R = PagingLookupVirtEx(RootTable, VirtAddr);
+    return R.Present ? R.Phys : 0;
+}
 
-    if (!RootTable) return 0;
-
-    Entry = RootTable[PML4_INDEX_4(VirtAddr)];
-    if (!(Entry & PTE_PRESENT)) return 0;
-
-    Pdpt = (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
-    Entry = Pdpt[PDPT_INDEX_4(VirtAddr)];
-    if (!(Entry & PTE_PRESENT)) return 0;
-    if (Entry & PTE_HUGE)
-        return (Entry & HUGE_PAGE_MASK) + (VirtAddr & (PAGE_SIZE * 512 - 1));
-
-    Pdir = (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
-    Entry = Pdir[PD_INDEX_4(VirtAddr)];
-    if (!(Entry & PTE_PRESENT)) return 0;
-    if (Entry & PTE_HUGE)
-        return (Entry & HUGE_PAGE_MASK) + (VirtAddr & (PAGE_SIZE * 512 - 1));
-
-    Ptbl = (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
-    Entry = Ptbl[PT_INDEX_4(VirtAddr)];
-    if (!(Entry & PTE_PRESENT)) return 0;
-
-    return (Entry & PAGE_MASK) | (VirtAddr & (PAGE_SIZE - 1));
+VOID* PagingUserVirtToPtr(UINT64 *RootTable, UINT64 VirtAddr) {
+    PagingLookupResult R = PagingLookupVirtEx(RootTable, VirtAddr);
+    if (!R.Present) return NULLPTR;
+    if (!(R.Flags & PTE_USER)) return NULLPTR;
+    return (VOID*)PhysToVirt(R.Phys);
 }
 
 // ============================================================================
-// LOCKED INTERNALS — assume GPagingLock is already held
+// Locked internals
 // ============================================================================
 
 STATIC INT PagingMapPageLocked(UINT64 *RootTable, UINT64 VirtAddr,
                                 UINT64 PhysAddr, UINT64 Flags) {
     if (!RootTable) RETURN(NO_OBJECT);
+    if (!IS_PAGE_ALIGNED(VirtAddr)) RETURN(INCORRECT_VALUE);
+    if (!IS_PAGE_ALIGNED(PhysAddr)) RETURN(INCORRECT_VALUE);
 
     UINT64 WalkFlags = PTE_PRESENT | PTE_WRITABLE;
     if (Flags & PTE_USER) WalkFlags |= PTE_USER;
 
-    UINT64 *Pdpt = GetNextLevel(RootTable, PML4_INDEX_4(VirtAddr), WalkFlags, TRUE);
-    if (!Pdpt) RETURN(NO_OBJECT);
-
-    UINT64 *Pdir = GetNextLevel(Pdpt, PDPT_INDEX_4(VirtAddr), WalkFlags, TRUE);
-    if (!Pdir) RETURN(NO_OBJECT);
-
-    UINT64 *Ptbl = GetNextLevel(Pdir, PD_INDEX_4(VirtAddr), WalkFlags, TRUE);
-    if (!Ptbl) RETURN(NO_OBJECT);
+    BOOL WasSplit = FALSE;
+    UINT64 *Pt = WalkToPtLocked(RootTable, VirtAddr, WalkFlags, &WasSplit);
+    if (!Pt) RETURN(NO_MEMORY);
 
     UINT64 PteIndex = PT_INDEX_4(VirtAddr);
-    Ptbl[PteIndex] = (PhysAddr & PAGE_MASK) | Flags | PTE_PRESENT;
+    Pt[PteIndex] = (PhysAddr & PAGE_MASK) | (Flags & ~PAGE_MASK) | PTE_PRESENT;
 
-    InvalidateTLBPage(VirtAddr);
+    // If a huge page was split along the way, the whole huge range
+    // must be flushed from the TLB. Individual invlpg for the target
+    // address is not enough because the TLB still holds the huge entry
+    // for neighbouring 4K pages.
+    if (WasSplit) {
+        // Conservative flush: invalidate the whole 1GB window that
+        // contains VirtAddr, page by page. Slow but correct; huge
+        // pages are rare in this path.
+        UINT64 Base = VirtAddr & ~(PAGE_SIZE_1G - 1);
+        for (UINT64 Off = 0; Off < PAGE_SIZE_1G; Off += PAGE_SIZE) {
+            InvalidateTLBPage(Base + Off);
+        }
+    } else {
+        InvalidateTLBPage(VirtAddr);
+    }
+
     RETURN(SUCCESS);
 }
 
 STATIC VOID PagingUnmapPageLocked(UINT64 *RootTable, UINT64 VirtAddr) {
     if (!RootTable) return;
+    if (!IS_PAGE_ALIGNED(VirtAddr)) return;
 
-    UINT64 *Pdpt = GetNextLevel(RootTable, PML4_INDEX_4(VirtAddr), 0, FALSE);
-    if (!Pdpt) return;
+    PageWalk W;
+    if (!WalkExisting(RootTable, VirtAddr, &W)) return;
 
-    UINT64 *Pdir = GetNextLevel(Pdpt, PDPT_INDEX_4(VirtAddr), 0, FALSE);
-    if (!Pdir) return;
-
-    UINT64 *Ptbl = GetNextLevel(Pdir, PD_INDEX_4(VirtAddr), 0, FALSE);
-    if (!Ptbl) return;
-
-    UINT64 PteIndex = PT_INDEX_4(VirtAddr);
-    Ptbl[PteIndex] = 0;
-
-    __asm__ volatile("invlpg (%0)" : : "r"(VirtAddr) : "memory");
+    if (W.Pt) {
+        W.Pt[PT_INDEX_4(VirtAddr)] = 0;
+        InvalidateTLBPage(VirtAddr);
+    } else if (W.Pd && (W.Entry & PTE_HUGE)) {
+        W.Pd[PD_INDEX_4(VirtAddr)] = 0;
+        UINT64 Base = VirtAddr & ~(PAGE_SIZE_2M - 1);
+        for (UINT64 Off = 0; Off < PAGE_SIZE_2M; Off += PAGE_SIZE) {
+            InvalidateTLBPage(Base + Off);
+        }
+    } else if (W.Pdpt && (W.Entry & PTE_HUGE)) {
+        W.Pdpt[PDPT_INDEX_4(VirtAddr)] = 0;
+        UINT64 Base = VirtAddr & ~(PAGE_SIZE_1G - 1);
+        for (UINT64 Off = 0; Off < PAGE_SIZE_1G; Off += PAGE_SIZE) {
+            InvalidateTLBPage(Base + Off);
+        }
+    }
 }
 
 STATIC INT PagingMapRangeLocked(UINT64 *RootTable, UINT64 VirtStart,
@@ -203,14 +382,13 @@ STATIC INT PagingMapRangeLocked(UINT64 *RootTable, UINT64 VirtStart,
     if (!RootTable) RETURN(NO_OBJECT);
     if (Size == 0) RETURN(INCORRECT_VALUE);
 
-    UINT64 Virt = VirtStart & ~(PAGE_SIZE - 1);
-    UINT64 Phys = PhysStart & ~(PAGE_SIZE - 1);
-    UINT64 End = VirtStart + Size;
+    UINT64 VirtBegin = VirtStart & ~(PAGE_SIZE - 1);
+    UINT64 VirtEnd   = (VirtStart + Size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    UINT64 Phys      = PhysStart & ~(PAGE_SIZE - 1);
 
-    while (Virt < End) {
-        if (PagingMapPageLocked(RootTable, Virt, Phys, Flags) != 0)
-            RETURN(INCORRECT_VALUE);
-        Virt += PAGE_SIZE;
+    for (UINT64 V = VirtBegin; V < VirtEnd; V += PAGE_SIZE) {
+        INT Rc = PagingMapPageLocked(RootTable, V, Phys, Flags);
+        if (Rc != SUCCESS) RETURN(Rc);
         Phys += PAGE_SIZE;
     }
     RETURN(SUCCESS);
@@ -219,32 +397,50 @@ STATIC INT PagingMapRangeLocked(UINT64 *RootTable, UINT64 VirtStart,
 STATIC VOID PagingUnmapRangeLocked(UINT64 *RootTable, UINT64 VirtStart, USIZE Size) {
     if (!RootTable || Size == 0) return;
 
-    UINT64 Virt = VirtStart & ~(PAGE_SIZE - 1);
-    UINT64 End = VirtStart + Size;
+    UINT64 VirtBegin = VirtStart & ~(PAGE_SIZE - 1);
+    UINT64 VirtEnd   = (VirtStart + Size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
 
-    while (Virt < End) {
-        PagingUnmapPageLocked(RootTable, Virt);
-        Virt += PAGE_SIZE;
+    for (UINT64 V = VirtBegin; V < VirtEnd; V += PAGE_SIZE) {
+        PagingUnmapPageLocked(RootTable, V);
     }
 }
 
 STATIC INT PagingMapAnonUserLocked(UINT64 *RootTable, UINT64 VirtAddr,
                                     USIZE Size, UINT64 Flags) {
     if (!RootTable || Size == 0) RETURN(INCORRECT_VALUE);
-    if (VirtAddr & (PAGE_SIZE - 1)) RETURN(INCORRECT_VALUE);
+    if (!IS_PAGE_ALIGNED(VirtAddr)) RETURN(INCORRECT_VALUE);
 
     Flags |= PTE_USER | PTE_PRESENT;
-    USIZE Mapped = 0;
 
+    USIZE Mapped = 0;
     while (Mapped < Size) {
         VOID *PagePhys = PhysAllocAllocatePage(PhysAllocGet());
-        if (!PagePhys) RETURN(NO_MEMORY);
+        if (!PagePhys) {
+            // Roll back pages that were successfully mapped.
+            for (USIZE U = 0; U < Mapped; U += PAGE_SIZE) {
+                UINT64 P = PagingLookupVirt(RootTable, VirtAddr + U);
+                if (P) {
+                    PagingUnmapPageLocked(RootTable, VirtAddr + U);
+                    PhysAllocFreePage(PhysAllocGet(),
+                                      (VOID*)(P & ~(PAGE_SIZE - 1)));
+                }
+            }
+            RETURN(NO_MEMORY);
+        }
 
         UINT64 Phys = (UINT64)PagePhys;
-        MemSet((VOID *)PhysToVirt(Phys), 0, PAGE_SIZE);
+        MemSet((VOID*)PhysToVirt(Phys), 0, PAGE_SIZE);
 
         if (PagingMapPageLocked(RootTable, VirtAddr + Mapped, Phys, Flags) != SUCCESS) {
             PhysAllocFreePage(PhysAllocGet(), PagePhys);
+            for (USIZE U = 0; U < Mapped; U += PAGE_SIZE) {
+                UINT64 P = PagingLookupVirt(RootTable, VirtAddr + U);
+                if (P) {
+                    PagingUnmapPageLocked(RootTable, VirtAddr + U);
+                    PhysAllocFreePage(PhysAllocGet(),
+                                      (VOID*)(P & ~(PAGE_SIZE - 1)));
+                }
+            }
             RETURN(NO_MEMORY);
         }
 
@@ -254,7 +450,7 @@ STATIC INT PagingMapAnonUserLocked(UINT64 *RootTable, UINT64 VirtAddr,
 }
 
 // ============================================================================
-// PUBLIC FUNCTIONS — acquire GPagingLock
+// Public map/unmap
 // ============================================================================
 
 INT PagingMapPage(UINT64 *RootTable, UINT64 VirtAddr, UINT64 PhysAddr, UINT64 Flags) {
@@ -291,10 +487,12 @@ INT PagingMapAnonUser(UINT64 *RootTable, UINT64 VirtAddr, USIZE Size, UINT64 Fla
     return Rc;
 }
 
+// Map a user region into a *new* page table, backing it with fresh physical
+// pages. PhysStart is ignored; every page is allocated separately.
 INT PagingMapUserRegion(UINT64 *RootTable, VOID *Addr, USIZE Size) {
     UINT64 Virt = (UINT64)Addr;
     UINT64 Flags = PTE_USER | PTE_WRITABLE | PTE_NO_EXEC;
-    return PagingMapRange(RootTable, Virt, Virt, Size, Flags);
+    return PagingMapAnonUser(RootTable, Virt, Size, Flags);
 }
 
 VOID PagingUnmapUserRegion(UINT64 *RootTable, VOID *Addr, USIZE Size) {
@@ -302,87 +500,156 @@ VOID PagingUnmapUserRegion(UINT64 *RootTable, VOID *Addr, USIZE Size) {
 }
 
 // ============================================================================
-// USER SPACE ALLOC/FREE — work with a new root not visible to other CPUs
+// User address space create / destroy
 // ============================================================================
 
 UINT64 *PagingCreateUserAddressSpace(VOID) {
     UINT64 *KernelRoot = PagingGetKernelRoot();
     if (!KernelRoot) return NULLPTR;
 
-    UINT64 *UserRootPhys = (UINT64 *)PhysAllocAllocatePage(PhysAllocGet());
-    if (!UserRootPhys) return NULLPTR;
+    UINT64 *RootPhys = (UINT64*)PhysAllocAllocatePage(PhysAllocGet());
+    if (!RootPhys) return NULLPTR;
 
-    UINT64 *UserRoot = (UINT64 *)PhysToVirtPtr(UserRootPhys);
-    MemSet(UserRoot, 0, PAGE_SIZE);
+    UINT64 *Root = (UINT64*)PhysToVirt((UINT64)RootPhys);
+    MemSet(Root, 0, PAGE_SIZE);
 
-    // Copy the kernel entries. The kernel root itself may change
-    // concurrently — but only under GPagingLock. We take it here as well.
     UINTPTR F = SpinLockAcquireIrq(&GPagingLock);
-    for (INT I = 256; I < 512; I++)
-        UserRoot[I] = KernelRoot[I] & ~PTE_USER;
-    SpinLockReleaseIrq(&GPagingLock, F);
 
-    return UserRoot;
+    if (PagingIs5Level()) {
+        // In 5-level mode, the new root is a PML5. Its kernel half
+        // (entries 256..511) is shared with the kernel PML5. Its
+        // user half (entries 0..255) is entirely ours, so we must
+        // allocate a fresh PML4 for PML5[0] (user addresses live
+        // in the low half only).
+        for (INT I = 256; I < 512; I++) {
+            Root[I] = KernelRoot[I] & ~PTE_USER;
+        }
+
+        UINT64 *UserPml4Phys = (UINT64*)PhysAllocAllocatePage(PhysAllocGet());
+        if (!UserPml4Phys) {
+            SpinLockReleaseIrq(&GPagingLock, F);
+            PhysAllocFreePage(PhysAllocGet(), RootPhys);
+            return NULLPTR;
+        }
+        UINT64 *UserPml4 = (UINT64*)PhysToVirt((UINT64)UserPml4Phys);
+        MemSet(UserPml4, 0, PAGE_SIZE);
+
+        Root[0] = ((UINT64)UserPml4Phys & PAGE_MASK) |
+                  PTE_PRESENT | PTE_WRITABLE | PTE_USER;
+    } else {
+        // 4-level: root is a PML4, share the kernel half.
+        for (INT I = 256; I < 512; I++) {
+            Root[I] = KernelRoot[I] & ~PTE_USER;
+        }
+    }
+
+    SpinLockReleaseIrq(&GPagingLock, F);
+    return Root;
+}
+
+// Recursively free one page-table subtree.
+//
+// Level:
+//   1 = PT   (leaf entries are 4K pages)
+//   2 = PD   (leaf entries may be 2M pages)
+//   3 = PDPT (leaf entries may be 1G pages)
+//   4 = PML4
+//   5 = PML5
+//
+// The function frees every physical page referenced by the subtree and
+// the subtree's own tables, but does NOT free the top-level table passed
+// in (the caller owns it).
+STATIC VOID PagingFreeTable(UINT64 *Table, UINT8 Level) {
+    if (!Table) return;
+
+    for (INT I = 0; I < 512; I++) {
+        UINT64 Entry = Table[I];
+        if (!(Entry & PTE_PRESENT)) continue;
+
+        BOOL IsHuge = (Entry & PTE_HUGE) != 0;
+
+        if (Level == 1) {
+            // Leaf 4K page.
+            PhysAllocFreePage(PhysAllocGet(), (VOID*)(Entry & PAGE_MASK));
+        } else if (IsHuge) {
+            // Huge mapping at level 2 (2M) or level 3 (1G).
+            UINT64 PageSize = (Level == 2) ? PAGE_SIZE_2M : PAGE_SIZE_1G;
+            UINT64 Base = Entry & HUGE_PAGE_MASK;
+            UINT64 Count = PageSize / PAGE_SIZE;
+            for (UINT64 P = 0; P < Count; P++) {
+                PhysAllocFreePage(PhysAllocGet(), (VOID*)(Base + P * PAGE_SIZE));
+            }
+        } else {
+            // Intermediate table: recurse, then free the table page.
+            UINT64 *Child = (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
+            PagingFreeTable(Child, (UINT8)(Level - 1));
+            PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(Child));
+        }
+    }
 }
 
 VOID PagingDestroyUserAddressSpace(UINT64 *RootTable) {
     if (!RootTable) return;
 
-    // Works with a root already invisible to others — no one changes it.
-    for (INT I = 0; I < 256; I++) {
-        if (RootTable[I] & PTE_PRESENT) {
-            UINT64 *Pdpt = (UINT64*)PhysToVirtPtr((VOID*)(RootTable[I] & PAGE_MASK));
+    // The kernel half (entries 256..511) is shared with the kernel root
+    // and must not be touched. Only the low half is ours.
+    //
+    // In 5-level mode, PML5[0] points to a dedicated user PML4 that must
+    // also be freed.
 
-            for (INT J = 0; J < 512; J++) {
-                if (Pdpt[J] & PTE_PRESENT) {
-                    UINT64 *Pdir = (UINT64*)PhysToVirtPtr((VOID*)(Pdpt[J] & PAGE_MASK));
+    if (PagingIs5Level()) {
+        UINT64 Entry0 = RootTable[0];
+        if (Entry0 & PTE_PRESENT) {
+            UINT64 *UserPml4 = (UINT64*)PhysToVirtPtr((VOID*)(Entry0 & PAGE_MASK));
+            PagingFreeTable(UserPml4, 4);
+            PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(UserPml4));
+        }
+    } else {
+        for (INT I = 0; I < 256; I++) {
+            UINT64 Entry = RootTable[I];
+            if (!(Entry & PTE_PRESENT)) continue;
 
-                    for (INT K = 0; K < 512; K++) {
-                        if (Pdir[K] & PTE_PRESENT && !(Pdir[K] & PTE_HUGE)) {
-                            UINT64 *Ptbl = (UINT64*)PhysToVirtPtr((VOID*)(Pdir[K] & PAGE_MASK));
-
-                            for (INT L = 0; L < 512; L++) {
-                                if (Ptbl[L] & PTE_PRESENT) {
-                                    UINT64 Phys = Ptbl[L] & PAGE_MASK;
-                                    PhysAllocFreePage(PhysAllocGet(), (VOID*)Phys);
-                                }
-                            }
-                            PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(Ptbl));
-                        } else if (Pdir[K] & PTE_PRESENT && (Pdir[K] & PTE_HUGE)) {
-                            UINT64 Phys = Pdir[K] & HUGE_PAGE_MASK;
-                            PhysAllocFreePage(PhysAllocGet(), (VOID*)Phys);
-                        }
-                    }
-                    PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(Pdir));
-                }
-            }
+            UINT64 *Pdpt = (UINT64*)PhysToVirtPtr((VOID*)(Entry & PAGE_MASK));
+            PagingFreeTable(Pdpt, 3);
             PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(Pdpt));
         }
     }
+
     PhysAllocFreePage(PhysAllocGet(), (VOID*)VirtToPhysPtr(RootTable));
 }
 
 // ============================================================================
-// Copy to/from user — read-only PT, without the lock
+// Safe copies to/from user
 // ============================================================================
 
 INT PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, const VOID *Src, USIZE Size) {
     if (!RootTable || !Src || Size == 0) RETURN(INCORRECT_VALUE);
 
+    // Reject anything that is not strictly inside the user half.
+    if (!PagingIsUserAddress(Dest)) RETURN(INCORRECT_VALUE);
+    if (!PagingIsUserAddress(Dest + Size - 1)) RETURN(INCORRECT_VALUE);
+
     const UINT8 *S = (const UINT8 *)Src;
+    UINT64 Cur = Dest;
+    USIZE  Left = Size;
 
-    while (Size) {
-        UINT64 Phys = PagingLookupVirt(RootTable, Dest);
-        if (!Phys) RETURN(NO_OBJECT);
+    while (Left) {
+        PagingLookupResult R = PagingLookupVirtEx(RootTable, Cur);
+        if (!R.Present) RETURN(NO_OBJECT);
 
-        UINT64 Off = Dest & (PAGE_SIZE - 1);
-        USIZE Chunk = PAGE_SIZE - Off;
-        if (Chunk > Size) Chunk = Size;
+        // Writing into userspace requires a user-writable mapping.
+        if (!(R.Flags & PTE_USER))      RETURN(PERMISSION_DENIED);
+        if (!(R.Flags & PTE_WRITABLE))  RETURN(PERMISSION_DENIED);
 
-        MemCpy((VOID *)PhysToVirt(Phys), (const VOID *)S, Chunk);
-        Dest += Chunk;
-        S += Chunk;
-        Size -= Chunk;
+        UINT64 Off   = Cur & (R.PageSize - 1);
+        USIZE  Chunk = (USIZE)(R.PageSize - Off);
+        if (Chunk > Left) Chunk = Left;
+
+        MemCpy((VOID*)PhysToVirt(R.Phys), S, Chunk);
+
+        Cur  += Chunk;
+        S    += Chunk;
+        Left -= Chunk;
     }
     RETURN(SUCCESS);
 }
@@ -390,26 +657,30 @@ INT PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, const VOID *Src, USIZE Size
 INT PagingCopyFromUser(UINT64 *RootTable, VOID *Dest, UINT64 Src, USIZE Size) {
     if (!RootTable || !Dest || Size == 0) RETURN(INCORRECT_VALUE);
 
+    if (!PagingIsUserAddress(Src)) RETURN(INCORRECT_VALUE);
+    if (!PagingIsUserAddress(Src + Size - 1)) RETURN(INCORRECT_VALUE);
+
     UINT8 *D = (UINT8 *)Dest;
+    UINT64 Cur = Src;
+    USIZE  Left = Size;
 
-    while (Size) {
-        UINT64 Phys = PagingLookupVirt(RootTable, Src);
-        if (!Phys) RETURN(NO_OBJECT);
+    while (Left) {
+        PagingLookupResult R = PagingLookupVirtEx(RootTable, Cur);
+        if (!R.Present) RETURN(NO_OBJECT);
 
-        UINT64 Off = Src & (PAGE_SIZE - 1);
-        USIZE Chunk = PAGE_SIZE - Off;
-        if (Chunk > Size) Chunk = Size;
+        // Reading from userspace requires a user mapping (writability
+        // is irrelevant for a read).
+        if (!(R.Flags & PTE_USER)) RETURN(PERMISSION_DENIED);
 
-        MemCpy(D, (const VOID *)PhysToVirt(Phys), Chunk);
-        D += Chunk;
-        Src += Chunk;
-        Size -= Chunk;
+        UINT64 Off   = Cur & (R.PageSize - 1);
+        USIZE  Chunk = (USIZE)(R.PageSize - Off);
+        if (Chunk > Left) Chunk = Left;
+
+        MemCpy(D, (const VOID*)PhysToVirt(R.Phys), Chunk);
+
+        D    += Chunk;
+        Cur  += Chunk;
+        Left -= Chunk;
     }
     RETURN(SUCCESS);
-}
-
-VOID* PagingUserVirtToPtr(UINT64 *RootTable, UINT64 VirtAddr) {
-    UINT64 Phys = PagingLookupVirt(RootTable, VirtAddr);
-    if (!Phys) return NULLPTR;
-    return (VOID*)PhysToVirt(Phys);
 }

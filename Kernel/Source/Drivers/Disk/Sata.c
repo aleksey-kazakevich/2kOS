@@ -1066,11 +1066,48 @@ STATIC SataPort* SataPortInit(INT PortNum, HbaPort* PortRegs, HbaMem* Hba) {
 }
 
 // ==================== INIT ====================
+
+STATIC PciDevice *SataFindAhci(VOID) {
+    /* Known AHCI controllers, включая embedded в LPC */
+    STATIC const struct {
+        UINT16 Vid, Did;
+    } Known[] = {
+        { 0x8086, 0x2829 },   /* ICH8/9 AHCI (PIIX3-style) */
+        { 0x8086, 0x2922 },   /* ICH9 AHCI */
+        { 0x8086, 0x2918 },   /* ICH9 LPC (AHCI embedded) */
+        { 0x8086, 0x3A18 },   /* ICH10 */
+        { 0x8086, 0x3A22 },   /* ICH10 AHCI */
+        { 0x8086, 0x1E03 },   /* 7 Series */
+        { 0x8086, 0x8C03 },   /* 8 Series */
+        { 0x8086, 0x9C03 },   /* 9 Series */
+        { 0x8086, 0xA103 },   /* 100 Series */
+        { 0x1B21, 0x0612 },   /* ASMedia */
+        { 0x1022, 0x7801 },   /* AMD FCH */
+        { 0x1022, 0x7804 },   /* AMD FCH */
+    };
+
+    for (UINT32 I = 0; I < sizeof(Known) / sizeof(Known[0]); I++) {
+        PciDevice *D = PciFind(Known[I].Vid, Known[I].Did);
+        if (D && D->Bars[5] != 0) return D;
+    }
+
+    /* Fallback: class-based */
+    PciDevice *It = PciGetFirst();
+    while (It) {
+        if (It->ClassCode == 0x01 && It->SubClass == 0x06 &&
+            It->ProgIf == 0x01 && It->Bars[5] != 0) {
+            return It;
+        }
+        It = PciGetNext(It);
+    }
+    return NULLPTR;
+}
+
 INT SataInit(VOID) {
     SATA_DEBUG_PRINT("initializing SATA/AHCI...\n");
 
-    GSataPciDev = PciFindClass(0x01, 0x06);
-    if (!GSataPciDev || GSataPciDev->ProgIf != 0x01) {
+    GSataPciDev = SataFindAhci();
+    if (!GSataPciDev) {
         SATA_DEBUG_ERROR("no AHCI controller\n");
         RETURN(NOT_FOUND);
     }

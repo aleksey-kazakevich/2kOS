@@ -424,15 +424,12 @@ VOID DhcpTick(VOID) {
         if (C->Running) {
             if (!C->Configured) {
                 if (Now >= C->RebindTime) {
-                    StdOutPrintf("dhcp: %s retry DISCOVER (xid=0x%08X)\n",
-                                 C->Dev->Name, C->Xid);
                     DhcpRetry(C);                     /* FIX */
                     C->RebindTime = Now + 5;
                 }
             } else if (C->LeaseTime > 0) {
                 if (Now >= C->LeaseExpires) {
                     C->Configured = FALSE;
-                    StdOutPrintf("dhcp: %s lease expired, re-DISCOVER\n", C->Dev->Name);
                     DhcpStart(C);
                     C->RebindTime = Now + 5;
                 } else if (Now >= C->RebindTime) {

@@ -169,6 +169,19 @@ VOID EnvLoadRoot(VOID) {
  * Writes into Out (size OutSize). Returns SUCCESS or error. */
 STATIC INT EnvBuildCandidate(const CHAR *Dir, const CHAR *Name,
                              CHAR *Out, USIZE OutSize) {
+    /* If Dir already contains a drive prefix ("USER::/...", "SATA0::/bin"),
+     * treat it as absolute and just join with Name. */
+    if (StrStr(Dir, "::") != NULLPTR) {
+        USIZE L = StrLen(Dir);
+        if (L > 0 && Dir[L - 1] == '/') {
+            SnPrintf(Out, OutSize, "%s%s", Dir, Name);
+        } else {
+            SnPrintf(Out, OutSize, "%s/%s", Dir, Name);
+        }
+        RETURN(SUCCESS);
+    }
+
+    /* Otherwise Dir is relative to the current root. */
     CHAR Root[DRIVE_NAME_MAX];
     if (VfsGetFirstDriveName(Root, sizeof(Root)) != SUCCESS) {
         RETURN(NO_OBJECT);
@@ -192,9 +205,11 @@ STATIC BOOL EnvIsExecutable(const CHAR *Path) {
 /* Try one PATH entry. Returns SUCCESS and Out if found. */
 STATIC INT EnvTryPathEntry(const CHAR *Dir, const CHAR *Name,
                            CHAR *Out, USIZE OutSize) {
-    /* Dir may be "/bin" or "bin". Normalize to "bin". */
+    /* Do not strip the leading '/' when Dir is a mount-prefixed path
+     * like "USER::/": it would turn "USER::/" into "USER::" and break
+     * the join. Only strip for a plain path like "/bin". */
     const CHAR *Clean = Dir;
-    if (Clean[0] == '/') Clean++;
+    if (Clean[0] == '/' && StrStr(Dir, "::") == NULLPTR) Clean++;
 
     CHAR Candidate[PATH_MAX];
     INT Rc = EnvBuildCandidate(Clean, Name, Candidate, sizeof(Candidate));
@@ -208,15 +223,11 @@ STATIC INT EnvTryPathEntry(const CHAR *Dir, const CHAR *Name,
 
     /* Also try <Name>.elf. */
     CHAR CandidateElf[PATH_MAX];
-    EnvBuildCandidate(Clean, Name, CandidateElf, sizeof(CandidateElf));
-    {
-        CHAR WithExt[PATH_MAX];
-        SnPrintf(WithExt, sizeof(WithExt), "%s.elf", CandidateElf);
-        if (EnvIsExecutable(WithExt)) {
-            StrnCpy(Out, WithExt, OutSize - 1);
-            Out[OutSize - 1] = '\0';
-            RETURN(SUCCESS);
-        }
+    SnPrintf(CandidateElf, sizeof(CandidateElf), "%s.elf", Candidate);
+    if (EnvIsExecutable(CandidateElf)) {
+        StrnCpy(Out, CandidateElf, OutSize - 1);
+        Out[OutSize - 1] = '\0';
+        RETURN(SUCCESS);
     }
 
     RETURN(NOT_FOUND);
@@ -232,16 +243,30 @@ INT EnvResolveExec(const CHAR *Name, CHAR *OutPath, USIZE OutSize) {
     StrnCpy(PathCopy, Path, sizeof(PathCopy) - 1);
     PathCopy[sizeof(PathCopy) - 1] = '\0';
 
-    CHAR *Save = NULLPTR;
-    CHAR *Dir = StrTokR(PathCopy, ":", &Save);
-    while (Dir) {
-        if (Dir[0]) {
-            if (EnvTryPathEntry(Dir, Name, OutPath, OutSize) == SUCCESS)
+    CHAR *P = PathCopy;
+    while (*P) {
+        CHAR *Start = P;
+        while (*P) {
+            if (*P == ':') {
+                if (P[1] == ':') {
+                    /* "::" — part of a drive prefix, skip both */
+                    P += 2;
+                    continue;
+                }
+                break;   /* single ':' — separator */
+            }
+            P++;
+        }
+        BOOL HaveSep = (*P == ':');
+        *P = '\0';
+        P++;
+
+        if (Start[0]) {
+            if (EnvTryPathEntry(Start, Name, OutPath, OutSize) == SUCCESS)
                 RETURN(SUCCESS);
         }
-        Dir = StrTokR(NULLPTR, ":", &Save);
+        if (!HaveSep) break;
     }
-
     /* 2. Absolute path (with ::) — try as-is. */
     if (Name[0] == '/' || StrStr(Name, "::")) {
         if (EnvIsExecutable(Name)) {

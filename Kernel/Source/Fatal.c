@@ -17,23 +17,69 @@ STATIC VOID ATTRIBUTE(noreturn) PanicHaltForever(VOID) {
     __builtin_unreachable();
 }
 
-STATIC INLINE VOID PanicPutPixel(UINT32 X, UINT32 Y, UINT32 Pixel) {
-    Framebuffer *FB = &GFramebuffer;
-    if (!FB->Initialized) return;
-    if (X >= FB->Width || Y >= FB->Height) return;
-    if (!FB->Layers[0].Buffer) return;
+/* ============================================================================
+ * Raw panic drawing — writes directly into the physical scanout buffer.
+ *
+ * Rationale: Fatal.c must work even when GDL, WM, the back buffer or the
+ * framebuffer spinlock are unusable. We therefore bypass all of them and
+ * paint into GFramebuffer.VirtAddr (the physical MMIO window).
+ *
+ * Pixels written here are converted to the hardware-native format using
+ * GFramebuffer.Format, so RGB888 / BGR888 / RGB565 all display correctly.
+ *
+ * No locking: a panic may fire from inside the framebuffer lock itself,
+ * and taking it again would deadlock.
+ * ============================================================================ */
 
-    UINT8 *Base = (UINT8*)FB->Layers[0].Buffer;
-    UINT8 *Dst = Base + Y * FB->Pitch + X * FB->BytesPerPixel;
+STATIC INLINE UINT32 PanicConvertColor(UINT32 Argb) {
+    UINT8 R = (UINT8)((Argb >> 16) & 0xFF);
+    UINT8 G = (UINT8)((Argb >>  8) & 0xFF);
+    UINT8 B = (UINT8)( Argb        & 0xFF);
 
-    if (FB->BytesPerPixel == 4) {
-        *(UINT32*)Dst = Pixel;
-    } else if (FB->BytesPerPixel == 3) {
-        Dst[0] = Pixel & 0xFF;
-        Dst[1] = (Pixel >> 8) & 0xFF;
-        Dst[2] = (Pixel >> 16) & 0xFF;
-    } else if (FB->BytesPerPixel == 2) {
-        *(UINT16*)Dst = (UINT16)Pixel;
+    switch (GFramebuffer.Format) {
+    case FB_FORMAT_RGB888:
+        return ((UINT32)R << 16) | ((UINT32)G << 8) | B;
+    case FB_FORMAT_BGR888:
+        return ((UINT32)B << 16) | ((UINT32)G << 8) | R;
+    case FB_FORMAT_RGB565:
+        return ((UINT32)(R >> 3) << 11) |
+               ((UINT32)(G >> 2) << 5)  |
+                (UINT32)(B >> 3);
+    default:
+        return 0;
+    }
+}
+
+STATIC INLINE BOOL PanicFbUsable(VOID) {
+    return GFramebuffer.Initialized
+        && GFramebuffer.VirtAddr
+        && GFramebuffer.Width > 0
+        && GFramebuffer.Height > 0
+        && GFramebuffer.BytesPerPixel >= 2
+        && GFramebuffer.BytesPerPixel <= 4;
+}
+
+STATIC INLINE VOID PanicPutPixel(UINT32 X, UINT32 Y, UINT32 Argb) {
+    if (!PanicFbUsable()) return;
+    if (X >= GFramebuffer.Width || Y >= GFramebuffer.Height) return;
+
+    UINT32 Pixel = PanicConvertColor(Argb);
+    UINT8 *Dst = (UINT8 *)GFramebuffer.VirtAddr
+               + (USIZE)Y * GFramebuffer.Pitch
+               + (USIZE)X * GFramebuffer.BytesPerPixel;
+
+    switch (GFramebuffer.BytesPerPixel) {
+    case 4:
+        *(volatile UINT32 *)Dst = Pixel;
+        break;
+    case 3:
+        Dst[0] = (UINT8)(Pixel & 0xFF);
+        Dst[1] = (UINT8)((Pixel >> 8) & 0xFF);
+        Dst[2] = (UINT8)((Pixel >> 16) & 0xFF);
+        break;
+    case 2:
+        *(volatile UINT16 *)Dst = (UINT16)Pixel;
+        break;
     }
 }
 
@@ -41,9 +87,9 @@ STATIC VOID PanicDrawChar(UINT32 X, UINT32 Y, CHAR C, UINT32 Fg, UINT32 Bg) {
     const UINT8 (*Glyph)[16] = FontGetGlyph(C);
     if (!Glyph) return;
 
-    for (UINT8 Row = 0; Row < 16; Row++) {
+    for (UINT8 Row = 0; Row < FONT_HEIGHT; Row++) {
         UINT8 Bits = (*Glyph)[Row];
-        for (UINT8 Col = 0; Col < 8; Col++) {
+        for (UINT8 Col = 0; Col < FONT_WIDTH; Col++) {
             UINT32 Pixel = (Bits & (0x80 >> Col)) ? Fg : Bg;
             PanicPutPixel(X + Col, Y + Row, Pixel);
         }
@@ -55,34 +101,47 @@ STATIC UINT32 PanicY = 0;
 STATIC UINT32 PanicFg = 0;
 STATIC UINT32 PanicBg = 0;
 
-STATIC VOID PanicClearScreen(UINT32 Bg) {
-    Framebuffer *FB = &GFramebuffer;
-    if (!FB->Initialized || !FB->Layers[0].Buffer) return;
+STATIC VOID PanicClearScreen(UINT32 Argb) {
+    if (!PanicFbUsable()) return;
 
-    UINT8 *Base = (UINT8*)FB->Layers[0].Buffer;
-    USIZE TotalBytes = (USIZE)FB->Height * FB->Pitch;
+    UINT32 Pixel = PanicConvertColor(Argb);
+    UINT8 *Base = (UINT8 *)GFramebuffer.VirtAddr;
+    USIZE TotalBytes = (USIZE)GFramebuffer.Height * GFramebuffer.Pitch;
 
-    if (FB->BytesPerPixel == 4) {
-        UINT32 *P = (UINT32*)Base;
+    switch (GFramebuffer.BytesPerPixel) {
+    case 4: {
+        volatile UINT32 *P = (volatile UINT32 *)Base;
         USIZE Count = TotalBytes / 4;
-        for (USIZE I = 0; I < Count; I++) P[I] = Bg;
-    } else if (FB->BytesPerPixel == 3) {
-        for (USIZE I = 0; I + 2 < TotalBytes; I += 3) {
-            Base[I] = Bg & 0xFF; Base[I+1] = (Bg>>8)&0xFF; Base[I+2] = (Bg>>16)&0xFF;
-        }
-    } else if (FB->BytesPerPixel == 2) {
-        UINT16 *P = (UINT16*)Base;
-        USIZE Count = TotalBytes / 2;
-        for (USIZE I = 0; I < Count; I++) P[I] = (UINT16)Bg;
+        for (USIZE I = 0; I < Count; I++) P[I] = Pixel;
+        break;
     }
+    case 3: {
+        UINT8 R = (UINT8)((Pixel >> 16) & 0xFF);
+        UINT8 G = (UINT8)((Pixel >>  8) & 0xFF);
+        UINT8 B = (UINT8)( Pixel        & 0xFF);
+        for (USIZE I = 0; I + 2 < TotalBytes; I += 3) {
+            Base[I + 0] = R;
+            Base[I + 1] = G;
+            Base[I + 2] = B;
+        }
+        break;
+    }
+    case 2: {
+        volatile UINT16 *P = (volatile UINT16 *)Base;
+        USIZE Count = TotalBytes / 2;
+        for (USIZE I = 0; I < Count; I++) P[I] = (UINT16)Pixel;
+        break;
+    }
+    }
+
     PanicX = 0;
     PanicY = 0;
 }
 
 STATIC VOID PanicNewline(VOID) {
     PanicX = 0;
-    PanicY += 16;   // FONT_HEIGHT
-    if (PanicY + 16 > GFramebuffer.Height) {
+    PanicY += FONT_HEIGHT;
+    if (PanicY + FONT_HEIGHT > GFramebuffer.Height) {
         PanicClearScreen(PanicBg);
     }
 }
@@ -96,10 +155,10 @@ STATIC VOID PanicPutChar(CHAR C) {
         return;
     }
 
-    if (PanicX + 8 > GFramebuffer.Width) PanicNewline();
+    if (PanicX + FONT_WIDTH > GFramebuffer.Width) PanicNewline();
 
     PanicDrawChar(PanicX, PanicY, C, PanicFg, PanicBg);
-    PanicX += 8;
+    PanicX += FONT_WIDTH;
 }
 
 STATIC VOID PanicPutString(const CHAR *S) {
@@ -124,13 +183,12 @@ STATIC VOID PanicPutDec(UINT64 V) {
     PanicPutString(Buf + Pos);
 }
 
-// ============================================================================
-// REGISTERS / STACK
-// ============================================================================
+/* ============================================================================
+ * Registers / stack
+ * ============================================================================ */
 
-STATIC UINT64 PanicColorPixel(UINT8 R, UINT8 G, UINT8 B) {
-    FramebufferColor C = { R, G, B, 255 };
-    return ColorToPixel(C);
+STATIC INLINE UINT32 PanicColorPixel(UINT8 R, UINT8 G, UINT8 B) {
+    return 0xFF000000u | ((UINT32)R << 16) | ((UINT32)G << 8) | B;
 }
 
 STATIC VOID PanicUnwindSafe(UINTPTR *Buffer, USIZE MaxFrames, UINTPTR Rip, UINTPTR Rbp) {
@@ -154,9 +212,9 @@ STATIC VOID PanicUnwindSafe(UINTPTR *Buffer, USIZE MaxFrames, UINTPTR Rip, UINTP
     while (Count < MaxFrames) Buffer[Count++] = 0;
 }
 
-// ============================================================================
-// PANIC SHOW
-// ============================================================================
+/* ============================================================================
+ * Panic show
+ * ============================================================================ */
 
 STATIC VOID PanicShow(const CHAR *Title,
                       const CHAR *File, INT Line, const CHAR *Func,
@@ -170,6 +228,7 @@ STATIC VOID PanicShow(const CHAR *Title,
 
     UINT32 Red   = PanicColorPixel(255, 60, 60);
     UINT32 Gray  = PanicColorPixel(190, 190, 190);
+    UINT32 Blue  = PanicColorPixel(120, 200, 255);
 
     PanicFg = Red;
     PanicPutString("KERNEL PANIC: ");
@@ -185,16 +244,15 @@ STATIC VOID PanicShow(const CHAR *Title,
     PanicPutString(Func ? Func : "?");
     PanicPutChar('\n');
 
-    PanicFg = PanicColorPixel(120, 200, 255);
+    PanicFg = Blue;
     PanicPutString("[REG]\n");
     PanicFg = Gray;
 
-    UINTPTR Rip = 0, Rbp = 0, Rsp = 0, Cs = 0, Ss = 0, Rflags = 0, Err = 0;
+    UINTPTR Rip = 0, Rbp = 0;
 
     if (Frame) {
-        Rip = Frame->RIP; Rsp = Frame->RSP; Rbp = Frame->RBP;
-        Cs = Frame->CS; Ss = Frame->SS; Rflags = Frame->RFLAGS;
-        Err = Frame->ErrorCode;
+        Rip = Frame->RIP;
+        Rbp = Frame->RBP;
 
         PanicPutString("RAX="); PanicPutHex(Frame->RAX);
         PanicPutString(" RBX="); PanicPutHex(Frame->RBX);
@@ -228,14 +286,12 @@ STATIC VOID PanicShow(const CHAR *Title,
     } else {
         Rip = FallbackRip;
         Rbp = GetRbp();
-        Rsp = 0;
         PanicPutString("RIP="); PanicPutHex(FallbackRip);
         PanicPutString(" RBP="); PanicPutHex(GetRbp());
         PanicPutChar('\n');
     }
 
-    // Control regs
-    PanicFg = PanicColorPixel(120, 200, 255);
+    PanicFg = Blue;
     PanicPutString("[CR]\n");
     PanicFg = Gray;
     PanicPutString("CR0="); PanicPutHex(ReadCr0());
@@ -244,8 +300,7 @@ STATIC VOID PanicShow(const CHAR *Title,
     PanicPutString(" CR4="); PanicPutHex(ReadCr4());
     PanicPutChar('\n');
 
-    // Stack
-    PanicFg = PanicColorPixel(120, 200, 255);
+    PanicFg = Blue;
     PanicPutString("[STACK]\n");
     PanicFg = Gray;
 
@@ -261,21 +316,21 @@ STATIC VOID PanicShow(const CHAR *Title,
         PanicPutChar('\n');
     }
 
-    // Final
     PanicFg = Red;
     PanicPutString("\nSYSTEM HALTED\n");
     PanicFg = Gray;
 
-    Framebuffer *FB = &GFramebuffer;
-    if (FB->Initialized && FB->Layers[0].Buffer && FB->VirtAddr) {
-        MemCpy(FB->VirtAddr, FB->Layers[0].Buffer,
-               (USIZE)FB->Height * FB->Pitch);
-    }
+    /*
+     * No final MemCpy needed: every pixel was written straight to the
+     * physical scanout at GFramebuffer.VirtAddr. The back buffer and the
+     * GDL compositor are intentionally bypassed so that a later
+     * GdlPresent() cannot overwrite the panic screen.
+     */
 }
 
-// ============================================================================
-// PUBLIC API
-// ============================================================================
+/* ============================================================================
+ * Public API
+ * ============================================================================ */
 
 VOID FatalWithFrame(const CHAR *Message, InterruptFrame *Frame,
                     const CHAR *File, INT Line, const CHAR *Func) {

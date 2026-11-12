@@ -5,9 +5,12 @@
 #include <Return.h>
 #include <Types.h>
 
+EXTERN(BOOL, SimdAvailable);
+EXTERN(BOOL, AvxAvailable);
+EXTERN(BOOL, Avx2Available);
+
 /* =================== MEM =================== */
-VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N)
-{
+VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N) {
     UINT8 *Dst = (UINT8 *)Dst_;
     const UINT8 *Src = (const UINT8 *)Src_;
     VOID *Ret = Dst_;
@@ -83,8 +86,7 @@ VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N)
 #endif
 }
 
-VOID *MemSet(VOID *S, INT C, USIZE N)
-{
+VOID *MemSet(VOID *S, INT C, USIZE N) {
     UINT8 *P = (UINT8 *)S;
     UINT8 Val = (UINT8)C;
     VOID *Ret = S;
@@ -125,8 +127,7 @@ VOID *MemSet(VOID *S, INT C, USIZE N)
     return Ret;
 }
 
-INT MemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num)
-{
+INT MemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num) {
     const UINT8 *A = (const UINT8 *)Ptr1;
     const UINT8 *B = (const UINT8 *)Ptr2;
 
@@ -138,8 +139,7 @@ INT MemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num)
     return 0;
 }
 
-INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num)
-{
+INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num) {
     const volatile UINT8 *A = (const volatile UINT8 *)Ptr1;
     const volatile UINT8 *B = (const volatile UINT8 *)Ptr2;
     UINT8 Diff = 0;
@@ -150,8 +150,7 @@ INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num)
     return Diff ? -1 : 0;
 }
 
-VOID SecureMemZero(VOID *Ptr, USIZE Num)
-{
+VOID SecureMemZero(VOID *Ptr, USIZE Num) {
     volatile UINT8 *P = (volatile UINT8 *)Ptr;
 
     while (Num--) {
@@ -159,8 +158,7 @@ VOID SecureMemZero(VOID *Ptr, USIZE Num)
     }
 }
 
-VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N)
-{
+VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
     if (N == 0 || Dst0 == Src0)
         return Dst0;
 
@@ -233,6 +231,134 @@ VOID *MemMem(const VOID *HayStack, USIZE HayStackLen, const VOID *Needle, USIZE 
         if (J == NeedleLen) return (VOID *)(H + I);
     }
     return NULLPTR;
+}
+
+// ============================================================================
+// FAST copy/fill functions
+// ============================================================================
+
+STATIC INLINE VOID* FastCopyRep(VOID *Dst, const VOID *Src, USIZE Size) {
+    asm volatile (
+        "rep movsb"
+        : "+D"(Dst), "+S"(Src), "+c"(Size)
+        : 
+        : "memory"
+    );
+    return Dst;
+}
+
+STATIC VOID FastMemSet32_SSE(UINT32 *Dst, UINT32 Value, UINT32 Count) {
+    if (!SimdAvailable) {
+        for (UINT32 I = 0; I < Count; I++) Dst[I] = Value;
+        return;
+    }
+    
+    UINT64 Value64 = ((UINT64)Value << 32) | Value;
+    
+    asm volatile (
+        "movq %0, %%xmm0\n\t"
+        "punpcklqdq %%xmm0, %%xmm0\n\t"
+        : : "m"(Value64)
+        : "xmm0"
+    );
+    
+    UINT32 Blocks = Count / 4;
+    UINT32 Remainder = Count % 4;
+    
+    for (UINT32 I = 0; I < Blocks; I++) {
+        asm volatile (
+            "movdqu %%xmm0, (%0)"
+            : : "r"(Dst + I * 4)
+            : "memory"
+        );
+    }
+    
+    for (UINT32 I = Blocks * 4; I < Count; I++) {
+        Dst[I] = Value;
+    }
+}
+
+STATIC VOID FastMemSet32_AVX2(UINT32 *Dst, UINT32 Value, UINT32 Count) {
+    if (!Avx2Available) {
+        FastMemSet32_SSE(Dst, Value, Count);
+        return;
+    }
+    
+    UINT64 Value64 = ((UINT64)Value << 32) | Value;
+    UINT64 Vector[4] = {Value64, Value64, Value64, Value64};
+    
+    asm volatile (
+        "vmovdqa (%0), %%ymm0\n\t"
+        : : "r"(Vector)
+        : "ymm0"
+    );
+    
+    UINT32 Blocks = Count / 8;
+    UINT32 Remainder = Count % 8;
+    
+    for (UINT32 I = 0; I < Blocks; I++) {
+        asm volatile (
+            "vmovdqa %%ymm0, (%0)\n\t"
+            : : "r"(Dst + I * 8)
+            : "memory"
+        );
+    }
+    
+    for (UINT32 I = Blocks * 8; I < Count; I++) {
+        Dst[I] = Value;
+    }
+    
+    asm volatile ("vzeroupper");
+}
+
+VOID FastMemSet32(UINT32 *Dst, UINT32 Value, UINT32 Count) {
+    if (Count == 0) return;
+    
+    if (Avx2Available && Count >= 64) {
+        FastMemSet32_AVX2(Dst, Value, Count);
+        return;
+    }
+    
+    if (SimdAvailable && Count >= 16) {
+        FastMemSet32_SSE(Dst, Value, Count);
+        return;
+    }
+    
+    for (UINT32 I = 0; I < Count; I++) {
+        Dst[I] = Value;
+    }
+}
+
+VOID FastMemCpy32(UINT32 *Dst, UINT32 *Src, UINT32 Count) {
+    if (Count == 0 || Dst == Src) return;
+    
+    if (Count >= 1024) {
+        FastCopyRep(Dst, Src, Count * 4);
+        return;
+    }
+    
+    if (SimdAvailable && Count >= 16) {
+        UINT32 Blocks = Count / 4;
+        UINT32 Remainder = Count % 4;
+        
+        for (UINT32 I = 0; I < Blocks; I++) {
+            asm volatile (
+                "movdqu (%1), %%xmm0\n\t"
+                "movdqu %%xmm0, (%0)\n\t"
+                : : "r"(Dst + I * 4), "r"(Src + I * 4)
+                : "memory", "xmm0"
+            );
+        }
+        
+        for (UINT32 I = Blocks * 4; I < Count; I++) {
+            Dst[I] = Src[I];
+        }
+        return;
+    }
+    
+    for (UINT32 I = 0; I < Count; I++) {
+        Dst[I] = Src[I];
+    }
 }
 
 /* =================== STR =================== */

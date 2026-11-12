@@ -2,6 +2,7 @@
 
 #include <Drivers/Pci.h>
 #include <Lib/String.h>
+#include <Scheduler.h>
 #include <SpinLock.h>
 #include <Types.h>
 
@@ -173,6 +174,7 @@ struct PataRequest {
     UINT32 TimeoutStart;
     PrdtEntry *Prdt;
     UINT16 PrdtPhys;
+    Task *Task;
     SpinLock Lock;
 };
 

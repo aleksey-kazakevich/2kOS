@@ -13,37 +13,6 @@
 
 #define SYSDEV_MAX_DEPTH    16
 
-// Colors for different types of devices
-STATIC FramebufferColor TypeColor(SysDeviceType Type) {
-    switch (Type) {
-        case SYSDEV_TYPE_ROOT:        return RGB_WHITE;
-        case SYSDEV_TYPE_BUS:         return RGB_ORANGE;
-        case SYSDEV_TYPE_CONTROLLER:  return RGB_YELLOW;
-        case SYSDEV_TYPE_STORAGE:     return RGB_CORNFLOWER_BLUE;
-        case SYSDEV_TYPE_NETWORK:     return RGB_LIGHT_GREEN;
-        case SYSDEV_TYPE_DISPLAY:     return RGB_PURPLE;
-        case SYSDEV_TYPE_SOUND:       return RGB_PINK;
-        case SYSDEV_TYPE_INPUT:       return RGB_CYAN;
-        case SYSDEV_TYPE_SERIAL:      return RGB_LIGHT_BLUE;
-        case SYSDEV_TYPE_TIMER:       return RGB_GOLD;
-        case SYSDEV_TYPE_INTERRUPT:   return RGB_LIGHT_RED;
-        case SYSDEV_TYPE_POWER:       return RGB_RED;
-        case SYSDEV_TYPE_VIRTUAL:     return RGB_GRAY;
-        default:                      return RGB_GRAY;
-    }
-}
-
-STATIC FramebufferColor StateColor(SysDeviceState State) {
-    switch (State) {
-        case SYSDEV_STATE_ENABLED:   return RGB_GREEN;
-        case SYSDEV_STATE_PRESENT:   return RGB_YELLOW;
-        case SYSDEV_STATE_DISABLED:  return RGB_GRAY;
-        case SYSDEV_STATE_ERROR:     return RGB_RED;
-        case SYSDEV_STATE_REMOVED:   return RGB_DARK_GRAY;
-        default:                     return RGB_GRAY;
-    }
-}
-
 // ============================================================================
 // HELP
 // ============================================================================
