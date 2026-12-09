@@ -14,7 +14,7 @@
  * 16x16 cursor bitmap (full arrow with stem)
  * ============================================================================ */
 
-STATIC const UINT16 CursorData[16] = {
+STATIC CONST UINT16 CursorData[16] = {
     0b1100000000000000,
     0b1110000000000000,
     0b1111000000000000,
@@ -49,10 +49,10 @@ typedef struct {
     UINT32 *Buffer;
     UINT32 Color;
     UINT32 OutlineColor;
-    volatile BOOL Dirty;
-    volatile BOOL Running;
-    volatile BOOL Blocked;
-    volatile BOOL FirstMove;
+    VOLATILE BOOL Dirty;
+    VOLATILE BOOL Running;
+    VOLATILE BOOL Blocked;
+    VOLATILE BOOL FirstMove;
     BOOL LeftButton;
     SpinLock Lock;
 } MouseCursorState;

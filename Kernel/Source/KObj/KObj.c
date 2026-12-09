@@ -96,7 +96,7 @@ STATIC VOID KObjBuildPath(KObj *Obj, CHAR *Out, USIZE OutSz) {
  * CREATE
  * ============================================================================ */
 
-KObj *KObjCreate(KObj *Parent, const CHAR *Name, KObjType Type,
+KObj *KObjCreate(KObj *Parent, CONST CHAR *Name, KObjType Type,
                  KObjOperations *Ops, VOID *Private) {
     if (!Parent || !Name || !Name[0]) return NULLPTR;
     if (Parent->Type != KOBJ_TYPE_DIRECTORY) return NULLPTR;
@@ -165,7 +165,7 @@ VOID KObjDestroy(KObj *Obj) {
  * LOOKUP
  * ============================================================================ */
 
-STATIC KObj *KObjFindChildLocked(KObj *Parent, const CHAR *Name) {
+STATIC KObj *KObjFindChildLocked(KObj *Parent, CONST CHAR *Name) {
     ListHead *Pos;
     ListForEach(Pos, &Parent->Children) {
         KObj *C = ListEntry(Pos, KObj, ChildNode);
@@ -174,7 +174,7 @@ STATIC KObj *KObjFindChildLocked(KObj *Parent, const CHAR *Name) {
     return NULLPTR;
 }
 
-KObj *KObjFindByPathRelative(KObj *Base, const CHAR *Path) {
+KObj *KObjFindByPathRelative(KObj *Base, CONST CHAR *Path) {
     if (!Path) return NULLPTR;
     if (!Base) Base = GObjRoot;
 
@@ -207,7 +207,7 @@ KObj *KObjFindByPathRelative(KObj *Base, const CHAR *Path) {
     return Cur;
 }
 
-KObj *KObjFindByPath(const CHAR *Path) {
+KObj *KObjFindByPath(CONST CHAR *Path) {
     return KObjFindByPathRelative(GObjRoot, Path);
 }
 

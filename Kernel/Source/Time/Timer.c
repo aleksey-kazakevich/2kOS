@@ -13,7 +13,7 @@
 #include <Asm/Io.h>
 #include <Idt.h>
 
-volatile UINT32 Seconds = 0;
+VOLATILE UINT32 Seconds = 0;
 BOOL TimerInitialized = FALSE;
 
 #define PIT_BASE_FREQ       1193180U

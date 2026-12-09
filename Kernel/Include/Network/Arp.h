@@ -89,7 +89,7 @@ VOID ArpInput(NetworkBuf *Buf, NetworkDevice *Dev);
  * future gratuitous-ARP path can reuse the framing.
  */
 INT ArpOutput(NetworkDevice *Dev, UINT16 Op, UINT32 TargetIp,
-              const UINT8 *TargetMac);
+              CONST UINT8 *TargetMac);
 
 /*
  * ArpResolve — look up Ip in the cache.
@@ -110,7 +110,7 @@ INT ArpQueuePacket(NetworkDevice *Dev, UINT32 Ip, NetworkBuf *Buf);
 /*
  * Cache helpers.
  */
-VOID ArpCacheAdd(UINT32 Ip, const UINT8 *Mac);
+VOID ArpCacheAdd(UINT32 Ip, CONST UINT8 *Mac);
 VOID ArpCacheDel(UINT32 Ip);
 VOID ArpCacheClear(VOID);
 VOID ArpCachePurgeExpired(VOID);

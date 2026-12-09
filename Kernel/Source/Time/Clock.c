@@ -1,9 +1,9 @@
 #include <Time/Clock.h>
 #include <Time/Rtc.h>
 
-volatile ClockTime SystemClock = {0, 0, 0, 0}; //start from 00:00:00
+VOLATILE ClockTime SystemClock = {0, 0, 0, 0}; //start from 00:00:00
 
-STATIC const UINT8 DaysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+STATIC CONST UINT8 DaysInMonth[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
 STATIC INT IsLeapYear(INT Year) {
     return (Year % 4 == 0 && (Year % 100 != 0 || Year % 400 == 0));

@@ -26,7 +26,7 @@ typedef struct {
 /* Detects the hypervisor once at boot. Safe to call multiple times. */
 VOID HypervisorDetect(VOID);
 
-const HypervisorInfo *HypervisorGet(VOID);
+CONST HypervisorInfo *HypervisorGet(VOID);
 HypervisorKind HypervisorGetKind(VOID);
-const CHAR *HypervisorKindName(HypervisorKind K);
+CONST CHAR *HypervisorKindName(HypervisorKind K);
 BOOL HypervisorIs(HypervisorKind K);

@@ -101,8 +101,8 @@ INT ComInitAll(VOID);  // Initializes all ports
 
 // Base operations
 VOID ComPutChar(ComDevice *Dev, CHAR C);
-VOID ComPutString(ComDevice *Dev, const CHAR *Str);
-INT  ComPrintf(ComDevice *Dev, const CHAR *Fmt, ...);
+VOID ComPutString(ComDevice *Dev, CONST CHAR *Str);
+INT  ComPrintf(ComDevice *Dev, CONST CHAR *Fmt, ...);
 
 // Read
 BOOL ComDataAvailable(ComDevice *Dev);

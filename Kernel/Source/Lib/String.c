@@ -10,9 +10,9 @@ EXTERN(BOOL, AvxAvailable);
 EXTERN(BOOL, Avx2Available);
 
 /* =================== MEM =================== */
-VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N) {
+VOID *MemCpy(VOID *Dst_, CONST VOID *Src_, USIZE N) {
     UINT8 *Dst = (UINT8 *)Dst_;
-    const UINT8 *Src = (const UINT8 *)Src_;
+    CONST UINT8 *Src = (CONST UINT8 *)Src_;
     VOID *Ret = Dst_;
 
     if (N == 0 || Dst == Src)
@@ -20,14 +20,14 @@ VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N) {
 
 #if defined(__x86_64__) || defined(__i386__)
     /* On x86/x86_64 rep movsb is very fast */
-    asm volatile(
+    asm VOLATILE(
         "rep movsb"
         : "+D"(Dst), "+S"(Src), "+c"(N)
         :
         : "memory");
     return Ret;
 #else
-    const USIZE W = sizeof(USIZE);
+    CONST USIZE W = sizeof(USIZE);
     UINTPTR DstAddr = (UINTPTR)Dst;
     UINTPTR SrcAddr = (UINTPTR)Src;
 
@@ -44,7 +44,7 @@ VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N) {
     if ((SrcAddr & (W - 1)) == (DstAddr & (W - 1)))
     {
         USIZE *Dw = (USIZE *)Dst;
-        const USIZE *Sw = (const USIZE *)Src;
+        CONST USIZE *Sw = (CONST USIZE *)Src;
         USIZE Words = N / W;
 
         /* Unfolding a cycle of 4 words */
@@ -65,7 +65,7 @@ VOID *MemCpy(VOID *Dst_, const VOID *Src_, USIZE N) {
 
         /* Update pointers and remaining bytes */
         Dst = (UINT8 *)Dw;
-        Src = (const UINT8 *)Sw;
+        Src = (CONST UINT8 *)Sw;
         N = N & (W - 1);
     }
     else
@@ -91,7 +91,7 @@ VOID *MemSet(VOID *S, INT C, USIZE N) {
     UINT8 Val = (UINT8)C;
     VOID *Ret = S;
 
-    const USIZE W = sizeof(UINTPTR);
+    CONST USIZE W = sizeof(UINTPTR);
     UINTPTR Addr = (UINTPTR)P;
 
     /* Align byte-by-byte to word boundaries */
@@ -127,21 +127,29 @@ VOID *MemSet(VOID *S, INT C, USIZE N) {
     return Ret;
 }
 
-INT MemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num) {
-    const UINT8 *A = (const UINT8 *)Ptr1;
-    const UINT8 *B = (const UINT8 *)Ptr2;
+INT MemCmp(CONST VOID *Ptr1, CONST VOID *Ptr2, USIZE Num) {
+    CONST UINT8 *A = (CONST UINT8 *)Ptr1;
+    CONST UINT8 *B = (CONST UINT8 *)Ptr2;
+    USIZE N = Num;
+    UINT8 Eq;
 
-    for (USIZE I = 0; I < Num; I++)
-    {
-        if (A[I] != B[I])
-            return (INT)A[I] - (INT)B[I];
-    }
-    return 0;
+    if (N == 0) return 0;
+
+    asm VOLATILE(
+        "repe cmpsb\n\t"
+        "sete %0"
+        : "=qm"(Eq), "+S"(A), "+D"(B), "+c"(N)
+        : 
+        : "memory", "cc"
+    );
+
+    if (Eq) return 0;
+    return (INT)A[-1] - (INT)B[-1];
 }
 
-INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num) {
-    const volatile UINT8 *A = (const volatile UINT8 *)Ptr1;
-    const volatile UINT8 *B = (const volatile UINT8 *)Ptr2;
+INT SecureMemCmp(CONST VOID *Ptr1, CONST VOID *Ptr2, USIZE Num) {
+    CONST VOLATILE UINT8 *A = (CONST VOLATILE UINT8 *)Ptr1;
+    CONST VOLATILE UINT8 *B = (CONST VOLATILE UINT8 *)Ptr2;
     UINT8 Diff = 0;
 
     for (USIZE I = 0; I < Num; I++) {
@@ -151,19 +159,19 @@ INT SecureMemCmp(const VOID *Ptr1, const VOID *Ptr2, USIZE Num) {
 }
 
 VOID SecureMemZero(VOID *Ptr, USIZE Num) {
-    volatile UINT8 *P = (volatile UINT8 *)Ptr;
+    VOLATILE UINT8 *P = (VOLATILE UINT8 *)Ptr;
 
     while (Num--) {
         *P++ = 0;
     }
 }
 
-VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
+VOID *MemMove(VOID *Dst0, CONST VOID *Src0, USIZE N) {
     if (N == 0 || Dst0 == Src0)
         return Dst0;
 
     UINT8 *Dst = (UINT8 *)Dst0;
-    const UINT8 *Src = (const UINT8 *)Src0;
+    CONST UINT8 *Src = (CONST UINT8 *)Src0;
 
     if (Dst < Src) /* copy forward */
     {
@@ -175,7 +183,7 @@ VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
         }
 
         UINTPTR *Dw = (UINTPTR *)Dst;
-        const UINTPTR *Sw = (const UINTPTR *)Src;
+        CONST UINTPTR *Sw = (CONST UINTPTR *)Src;
         while (N >= Word)
         {
             *Dw++ = *Sw++;
@@ -183,7 +191,7 @@ VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
         }
 
         Dst = (UINT8 *)Dw;
-        Src = (const UINT8 *)Sw;
+        Src = (CONST UINT8 *)Sw;
         while (N--)
             *Dst++ = *Src++;
     }
@@ -200,7 +208,7 @@ VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
         }
 
         UINTPTR *Dw = (UINTPTR *)Dst;
-        const UINTPTR *Sw = (const UINTPTR *)Src;
+        CONST UINTPTR *Sw = (CONST UINTPTR *)Src;
         while (N >= Word)
         {
             *--Dw = *--Sw;
@@ -208,7 +216,7 @@ VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
         }
 
         Dst = (UINT8 *)Dw;
-        Src = (const UINT8 *)Sw;
+        Src = (CONST UINT8 *)Sw;
         while (N--)
             *--Dst = *--Src;
     }
@@ -216,9 +224,9 @@ VOID *MemMove(VOID *Dst0, const VOID *Src0, USIZE N) {
     return Dst0;
 }
 
-VOID *MemMem(const VOID *HayStack, USIZE HayStackLen, const VOID *Needle, USIZE NeedleLen) {
-    const UINT8 *H = (const UINT8 *)HayStack;
-    const UINT8 *N = (const UINT8 *)Needle;
+VOID *MemMem(CONST VOID *HayStack, USIZE HayStackLen, CONST VOID *Needle, USIZE NeedleLen) {
+    CONST UINT8 *H = (CONST UINT8 *)HayStack;
+    CONST UINT8 *N = (CONST UINT8 *)Needle;
     
     if (NeedleLen == 0) return (VOID *)HayStack;
     if (HayStackLen < NeedleLen) return NULLPTR;
@@ -237,8 +245,8 @@ VOID *MemMem(const VOID *HayStack, USIZE HayStackLen, const VOID *Needle, USIZE 
 // FAST copy/fill functions
 // ============================================================================
 
-STATIC INLINE VOID* FastCopyRep(VOID *Dst, const VOID *Src, USIZE Size) {
-    asm volatile (
+STATIC INLINE VOID* FastCopyRep(VOID *Dst, CONST VOID *Src, USIZE Size) {
+    asm VOLATILE (
         "rep movsb"
         : "+D"(Dst), "+S"(Src), "+c"(Size)
         : 
@@ -255,7 +263,7 @@ STATIC VOID FastMemSet32_SSE(UINT32 *Dst, UINT32 Value, UINT32 Count) {
     
     UINT64 Value64 = ((UINT64)Value << 32) | Value;
     
-    asm volatile (
+    asm VOLATILE (
         "movq %0, %%xmm0\n\t"
         "punpcklqdq %%xmm0, %%xmm0\n\t"
         : : "m"(Value64)
@@ -266,7 +274,7 @@ STATIC VOID FastMemSet32_SSE(UINT32 *Dst, UINT32 Value, UINT32 Count) {
     UINT32 Remainder = Count % 4;
     
     for (UINT32 I = 0; I < Blocks; I++) {
-        asm volatile (
+        asm VOLATILE (
             "movdqu %%xmm0, (%0)"
             : : "r"(Dst + I * 4)
             : "memory"
@@ -287,7 +295,7 @@ STATIC VOID FastMemSet32_AVX2(UINT32 *Dst, UINT32 Value, UINT32 Count) {
     UINT64 Value64 = ((UINT64)Value << 32) | Value;
     UINT64 Vector[4] = {Value64, Value64, Value64, Value64};
     
-    asm volatile (
+    asm VOLATILE (
         "vmovdqa (%0), %%ymm0\n\t"
         : : "r"(Vector)
         : "ymm0"
@@ -297,7 +305,7 @@ STATIC VOID FastMemSet32_AVX2(UINT32 *Dst, UINT32 Value, UINT32 Count) {
     UINT32 Remainder = Count % 8;
     
     for (UINT32 I = 0; I < Blocks; I++) {
-        asm volatile (
+        asm VOLATILE (
             "vmovdqa %%ymm0, (%0)\n\t"
             : : "r"(Dst + I * 8)
             : "memory"
@@ -308,7 +316,7 @@ STATIC VOID FastMemSet32_AVX2(UINT32 *Dst, UINT32 Value, UINT32 Count) {
         Dst[I] = Value;
     }
     
-    asm volatile ("vzeroupper");
+    asm VOLATILE ("vzeroupper");
 }
 
 VOID FastMemSet32(UINT32 *Dst, UINT32 Value, UINT32 Count) {
@@ -342,7 +350,7 @@ VOID FastMemCpy32(UINT32 *Dst, UINT32 *Src, UINT32 Count) {
         UINT32 Remainder = Count % 4;
         
         for (UINT32 I = 0; I < Blocks; I++) {
-            asm volatile (
+            asm VOLATILE (
                 "movdqu (%1), %%xmm0\n\t"
                 "movdqu %%xmm0, (%0)\n\t"
                 : : "r"(Dst + I * 4), "r"(Src + I * 4)
@@ -362,15 +370,15 @@ VOID FastMemCpy32(UINT32 *Dst, UINT32 *Src, UINT32 Count) {
 }
 
 /* =================== STR =================== */
-USIZE StrLen(const CHAR *S)
+USIZE StrLen(CONST CHAR *S)
 {
-    const CHAR *P = S;
+    CONST CHAR *P = S;
     while (*P)
         P++;
     return P - S;
 }
 
-CHAR *StrCpy(CHAR *Dst, const CHAR *Src)
+CHAR *StrCpy(CHAR *Dst, CONST CHAR *Src)
 {
     CHAR *D = Dst;
     while ((*D++ = *Src++))
@@ -378,7 +386,7 @@ CHAR *StrCpy(CHAR *Dst, const CHAR *Src)
     return Dst;
 }
 
-CHAR *StrnCpy(CHAR *Dst, const CHAR *Src, USIZE N)
+CHAR *StrnCpy(CHAR *Dst, CONST CHAR *Src, USIZE N)
 {
     USIZE I = 0;
     for (; I < N && Src[I]; I++)
@@ -388,7 +396,7 @@ CHAR *StrnCpy(CHAR *Dst, const CHAR *Src, USIZE N)
     return Dst;
 }
 
-CHAR *StrCat(CHAR *Dst, const CHAR *Src)
+CHAR *StrCat(CHAR *Dst, CONST CHAR *Src)
 {
     CHAR *D = Dst;
     while (*D)
@@ -398,7 +406,7 @@ CHAR *StrCat(CHAR *Dst, const CHAR *Src)
     return Dst;
 }
 
-INT StrCmp(const CHAR *A, const CHAR *B)
+INT StrCmp(CONST CHAR *A, CONST CHAR *B)
 {
     while (*A == *B && *A != '\0')
     {
@@ -415,7 +423,7 @@ STATIC CHAR StrCaseFold(CHAR C) {
     return C;
 }
 
-INT StrCaseCmp(const CHAR *A, const CHAR *B) {
+INT StrCaseCmp(CONST CHAR *A, CONST CHAR *B) {
     if (!A || !B) return (A == B) ? 0 : (A ? 1 : -1);
     while (StrCaseFold(*A) == StrCaseFold(*B) && *A != '\0')
     {
@@ -425,7 +433,7 @@ INT StrCaseCmp(const CHAR *A, const CHAR *B) {
     return (UINT8)StrCaseFold(*A) - (UINT8)StrCaseFold(*B);
 }
 
-INT StrnCmp(const CHAR *A, const CHAR *B, USIZE N)
+INT StrnCmp(CONST CHAR *A, CONST CHAR *B, USIZE N)
 {
     for (USIZE I = 0; I < N; I++)
     {
@@ -437,7 +445,7 @@ INT StrnCmp(const CHAR *A, const CHAR *B, USIZE N)
     RETURN(SUCCESS);
 }
 
-CHAR *StrChr(const CHAR *S, INT C)
+CHAR *StrChr(CONST CHAR *S, INT C)
 {
     while (*S)
     {
@@ -450,9 +458,9 @@ CHAR *StrChr(const CHAR *S, INT C)
     return NULLPTR;
 }
 
-CHAR *StrrChr(const CHAR *S, INT C)
+CHAR *StrrChr(CONST CHAR *S, INT C)
 {
-    const CHAR *Last = NULLPTR;
+    CONST CHAR *Last = NULLPTR;
     while (*S)
     {
         if (*S == (CHAR)C)
@@ -464,7 +472,7 @@ CHAR *StrrChr(const CHAR *S, INT C)
     return (CHAR *)Last;
 }
 
-CHAR *StrnCat(CHAR *Dest, const CHAR *Src, USIZE N)
+CHAR *StrnCat(CHAR *Dest, CONST CHAR *Src, USIZE N)
 {
     CHAR *D = Dest;
     while (*D)
@@ -479,7 +487,7 @@ CHAR *StrnCat(CHAR *Dest, const CHAR *Src, USIZE N)
     return Dest;
 }
 
-CHAR *StrTokR(CHAR *Str, const CHAR *Delim, CHAR **SavePtr)
+CHAR *StrTokR(CHAR *Str, CONST CHAR *Delim, CHAR **SavePtr)
 {
     CHAR *Token;
 
@@ -517,7 +525,7 @@ CHAR *StrTokR(CHAR *Str, const CHAR *Delim, CHAR **SavePtr)
     return Token;
 }
 
-INT NameEq(const CHAR *A, const CHAR *B, USIZE N)
+INT NameEq(CONST CHAR *A, CONST CHAR *B, USIZE N)
 {
     for (USIZE I = 0; I < N; ++I)
     {
@@ -582,7 +590,7 @@ CHAR* UToA(UINT32 Value, CHAR* Str, INT Base) {
     return Str;
 }
 
-CHAR *StrStr(const CHAR *HayStack, const CHAR *Needle)
+CHAR *StrStr(CONST CHAR *HayStack, CONST CHAR *Needle)
 {
     if (!HayStack || !Needle) {
         return NULLPTR;
@@ -627,7 +635,7 @@ CHAR *StrStr(const CHAR *HayStack, const CHAR *Needle)
     return NULLPTR;
 }
 
-INT AToI(const CHAR* Str) {
+INT AToI(CONST CHAR* Str) {
     INT Result = 0;
     INT Sign = 1;
     
@@ -654,7 +662,7 @@ INT AToI(const CHAR* Str) {
 }
 
 // Converting a string to a long integer
-LONG AToL(const CHAR* Str) {
+LONG AToL(CONST CHAR* Str) {
     LONG Result = 0;
     INT Sign = 1;
     
@@ -680,7 +688,7 @@ LONG AToL(const CHAR* Str) {
     return Result * Sign;
 }
 
-CHAR *StrDup(const CHAR *S) {
+CHAR *StrDup(CONST CHAR *S) {
     USIZE Len = StrLen(S) + 1; // +1 for '\0'
     CHAR *Dup = (CHAR *)MemoryAllocate(Len);
 
@@ -698,7 +706,7 @@ STATIC UINT8 CharToHexDigit(CHAR C) {
     return 0xFF; // error marker
 }
 
-UINT8 AToHex(const CHAR *Str) {
+UINT8 AToHex(CONST CHAR *Str) {
     if (!Str) return 0;
 
     // Skip the leading spaces

@@ -14,6 +14,7 @@
 #include <Network/Dns.h>
 #include <Lib/String.h>
 #include <Io/StdOut.h>
+#include <Io/StdErr.h>
 #include <Lib/StdIo.h>
 #include <Return.h>
 
@@ -66,7 +67,16 @@ VOID NetworkBufRef(NetworkBuf *Buf) {
 VOID NetworkBufUnref(NetworkBuf *Buf) {
     if (!Buf) return;
 
+    if ((UINT64)Buf < 0xFFFF800000000000ULL || (UINT64)Buf > 0xFFFFFFFFFFFFFFFFULL) {
+        StdErrPrintf("NetworkBufUnref: invalid pointer %p\n", Buf);
+        return;
+    }
+
     UINT32 Old = __sync_fetch_and_sub(&Buf->RefCount, 1);
+    if (Old == 0) {
+        StdErrPrintf("NetworkBufUnref: double-free detected, buf=%p\n", Buf);
+        return;
+    }
     if (Old != 1) return;
 
     if (Buf->Head) MemoryFree(Buf->Head);
@@ -82,7 +92,11 @@ NetworkBuf *NetworkBufClone(NetworkBuf *Src) {
 
     /* FIX: allocate exactly Src->Len + Src->HeadRoom, no MTU cap. */
     UINT32 Need = Src->Len + Src->HeadRoom;
-    if (Need > NETWORK_MTU + NETWORK_HEADROOM) return NULLPTR;
+    if (Need > NETWORK_MTU + NETWORK_HEADROOM) {
+        StdErrPrintf("NetworkBufClone: too large (%u > %u)\n", 
+                     Need, NETWORK_MTU + NETWORK_HEADROOM);
+        return NULLPTR;
+    }
 
     NetworkBuf *Dst = NetworkAllocBuf(Src->Len + Src->HeadRoom);
     if (!Dst) return NULLPTR;
@@ -239,7 +253,7 @@ NetworkDevice *NetworkGetDevice(UINT32 Index) {
     return NULLPTR;
 }
 
-NetworkDevice *NetworkGetDeviceByName(const CHAR *Name) {
+NetworkDevice *NetworkGetDeviceByName(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
 
     ListHead *Pos;

@@ -30,7 +30,7 @@ STATIC ConsoleSelectionState GState = {0};
 STATIC SpinLock              GSelectionLock;
 STATIC BOOL                  GInitialized = FALSE;
 
-volatile BOOL                GConsoleSelectionNeedRedraw = FALSE;
+VOLATILE BOOL                GConsoleSelectionNeedRedraw = FALSE;
 
 /* ============================================================================
  * Coordinate helpers

@@ -2,6 +2,7 @@
 #include <Crypto/Sha256.h>
 #include <Lib/String.h>
 #include <Io/StdWarn.h>
+#include <Time/Timer.h>
 #include <Lib/StdIo.h>
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
@@ -60,8 +61,8 @@ STATIC UINT32      GSudoersRuleCount = 0;
  * Helpers
  * ============================================================================ */
 
-STATIC VOID HexEncode(const UINT8 *Data, USIZE Len, CHAR *Out) {
-    STATIC const CHAR Hex[] = "0123456789abcdef";
+STATIC VOID HexEncode(CONST UINT8 *Data, USIZE Len, CHAR *Out) {
+    STATIC CONST CHAR Hex[] = "0123456789abcdef";
     for (USIZE I = 0; I < Len; I++) {
         Out[I*2]   = Hex[Data[I] >> 4];
         Out[I*2+1] = Hex[Data[I] & 0xF];
@@ -80,8 +81,8 @@ STATIC BOOL HexDecodeNibble(CHAR C, UINT8 *Out) {
  * Built-in users / groups
  * ============================================================================ */
 
-STATIC VOID AddUser(uid_t Uid, gid_t Gid, const CHAR *Name,
-                    const CHAR *Home, const CHAR *Shell) {
+STATIC VOID AddUser(uid_t Uid, gid_t Gid, CONST CHAR *Name,
+                    CONST CHAR *Home, CONST CHAR *Shell) {
     if (GUserCount >= USER_MAX_USERS) return;
     User *U = &GUsers[GUserCount++];
     U->Uid = Uid;
@@ -92,7 +93,7 @@ STATIC VOID AddUser(uid_t Uid, gid_t Gid, const CHAR *Name,
     U->Valid = TRUE;
 }
 
-STATIC VOID AddGroup(gid_t Gid, const CHAR *Name) {
+STATIC VOID AddGroup(gid_t Gid, CONST CHAR *Name) {
     if (GGroupCount >= USER_MAX_GROUPS) return;
     Group *G = &GGroups[GGroupCount++];
     G->Gid = Gid;
@@ -107,11 +108,9 @@ STATIC VOID RebuildBuiltins(VOID) {
 
     AddUser(UID_ROOT, GID_ROOT, "root", "/root", "/bin/sh");
     AddUser(UID_NOBODY, GID_NOGROUP, "nobody", "/", "/bin/sh");
-    AddUser(1000, 1000, "guest", "/home/guest", "/bin/sh");
 
     AddGroup(GID_ROOT, "root");
     AddGroup(GID_NOGROUP, "nogroup");
-    AddGroup(1000, "guest");
 }
 
 VOID UserInit(VOID) {
@@ -133,7 +132,7 @@ VOID UserInit(VOID) {
  * Parsers
  * ============================================================================ */
 
-STATIC uid_t ParseId(const CHAR *S) {
+STATIC uid_t ParseId(CONST CHAR *S) {
     uid_t V = 0;
     while (*S >= '0' && *S <= '9') {
         V = V * 10 + (*S - '0');
@@ -236,7 +235,7 @@ STATIC VOID ParseShadowLine(CHAR *Line) {
  * File loader
  * ============================================================================ */
 
-STATIC INT LoadFile(VfsInode *Base, const CHAR *Path, VOID (*LineCallback)(CHAR *)) {
+STATIC INT LoadFile(VfsInode *Base, CONST CHAR *Path, VOID (*LineCallback)(CHAR *)) {
     if (!Base) return NO_OBJECT;
     VfsFile *F = NULLPTR;
     INT Rc = VfsOpen(Base, Path, VFS_O_READ, &F);
@@ -274,16 +273,31 @@ STATIC INT LoadFile(VfsInode *Base, const CHAR *Path, VOID (*LineCallback)(CHAR 
 STATIC VfsInode *UserFindRootBase(VOID) {
     if (!VfsRootInode) return NULLPTR;
 
-    VfsInode *Base = VfsCurrentDir;
-    if (Base == VfsRootInode || !Base) {
-        CHAR DriveName[DRIVE_NAME_MAX];
-        if (VfsGetFirstDriveName(DriveName, sizeof(DriveName)) == SUCCESS) {
-            CHAR Probe[DRIVE_NAME_MAX + 4];
-            SnPrintf(Probe, sizeof(Probe), "%s::/", DriveName);
-            VfsWalk(VfsRootInode, Probe, &Base);
+    if (VfsCurrentDir && VfsCurrentDir != VfsRootInode) {
+        return VfsCurrentDir;
+    }
+
+    /* Namespace root. Use the volume from VfsCurrentDrive if set,
+     * otherwise fall back to the first mount. */
+    if (VfsCurrentDrive[0]) {
+        CHAR Probe[DRIVE_NAME_MAX + 4];
+        SnPrintf(Probe, sizeof(Probe), "%s::/", VfsCurrentDrive);
+        VfsInode *Base = NULLPTR;
+        if (VfsWalk(VfsRootInode, Probe, &Base) == SUCCESS) {
+            return Base;
         }
     }
-    return Base;
+
+    CHAR DriveName[DRIVE_NAME_MAX];
+    if (VfsGetFirstDriveName(DriveName, sizeof(DriveName)) == SUCCESS) {
+        CHAR Probe[DRIVE_NAME_MAX + 4];
+        SnPrintf(Probe, sizeof(Probe), "%s::/", DriveName);
+        VfsInode *Base = NULLPTR;
+        if (VfsWalk(VfsRootInode, Probe, &Base) == SUCCESS) {
+            return Base;
+        }
+    }
+    return NULLPTR;
 }
 
 INT UserLoadFromRoot(VOID) {
@@ -319,27 +333,27 @@ INT UserLoadFromRoot(VOID) {
  * Lookup
  * ============================================================================ */
 
-const User *UserFindByName(const CHAR *Name) {
+CONST User *UserFindByName(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
     for (UINT32 I = 0; I < GUserCount; I++)
         if (StrCmp(GUsers[I].Name, Name) == 0) return &GUsers[I];
     return NULLPTR;
 }
 
-const User *UserFindByUid(uid_t Uid) {
+CONST User *UserFindByUid(uid_t Uid) {
     for (UINT32 I = 0; I < GUserCount; I++)
         if (GUsers[I].Uid == Uid) return &GUsers[I];
     return NULLPTR;
 }
 
-const Group *GroupFindByName(const CHAR *Name) {
+CONST Group *GroupFindByName(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
     for (UINT32 I = 0; I < GGroupCount; I++)
         if (StrCmp(GGroups[I].Name, Name) == 0) return &GGroups[I];
     return NULLPTR;
 }
 
-const Group *GroupFindByGid(gid_t Gid) {
+CONST Group *GroupFindByGid(gid_t Gid) {
     for (UINT32 I = 0; I < GGroupCount; I++)
         if (GGroups[I].Gid == Gid) return &GGroups[I];
     return NULLPTR;
@@ -349,46 +363,96 @@ const Group *GroupFindByGid(gid_t Gid) {
  * Password check
  * ============================================================================ */
 
-INT UserCheckPassword(const CHAR *Name, const CHAR *Password) {
+STATIC VOLATILE UINT32 GFailCount    = 0;
+STATIC VOLATILE UINT64 GLockoutUntilMs = 0;
+
+#define USER_MAX_FAILS       5
+#define USER_LOCKOUT_MS      30000
+
+INT UserCheckPassword(CONST CHAR *Name, CONST CHAR *Password) {
     if (!Name || !Password) return INCORRECT_VALUE;
+
+    UINT32 Tpm = TimerTicksPerMs();
+    UINT64 NowMs = Tpm ? TimerTicks() / Tpm : 0;
+
+    /* ---- Lockout check (no lock needed: read-only fast path) ---- */
+    if (NowMs < __atomic_load_n(&GLockoutUntilMs, __ATOMIC_RELAXED)) {
+        return BUSY;
+    }
+
+    /* ---- Snapshot salt+hash under the lock; do not hash here ---- */
+    CHAR  Salt[USER_SALT_MAX];
+    CHAR  Hash[USER_HASH_MAX];
+    BOOL  HaveEntry = FALSE;
 
     UINTPTR F = SpinLockAcquireIrq(&GUserLock);
 
-    ShadowEntry *E = NULLPTR;
     for (UINT32 I = 0; I < GShadowCount; I++) {
         if (StrCmp(GShadow[I].Name, Name) == 0 && GShadow[I].Valid) {
-            E = &GShadow[I];
+            StrnCpy(Salt, GShadow[I].Salt, USER_SALT_MAX - 1);
+            Salt[USER_SALT_MAX - 1] = '\0';
+            StrnCpy(Hash, GShadow[I].Hash, USER_HASH_MAX - 1);
+            Hash[USER_HASH_MAX - 1] = '\0';
+            HaveEntry = TRUE;
+            break;
         }
     }
 
-    if (!E) {
-        SpinLockReleaseIrq(&GUserLock, F);
+    SpinLockReleaseIrq(&GUserLock, F);
+
+    USIZE PassLen = StrLen(Password);
+
+    if (!HaveEntry) {
+        CHAR Buf[USER_SALT_MAX + 256];
+        MemCpy(Buf, "dummy_salt", 10);
+        MemCpy(Buf + 10, Password, PassLen);
+        UINT8 Digest[SHA256_HASH_SIZE];
+        Sha256Hash((CONST UINT8 *)Buf, 10 + PassLen, Digest);
+        SecureMemZero(Buf, sizeof(Buf));
+        if (__sync_add_and_fetch(&GFailCount, 1) >= USER_MAX_FAILS) {
+            __atomic_store_n(&GLockoutUntilMs,
+                             NowMs + USER_LOCKOUT_MS,
+                             __ATOMIC_RELAXED);
+            GFailCount = 0;
+        }
         return NOT_FOUND;
     }
 
+    /* ---- Hash outside the lock ---- */
     CHAR Buf[USER_SALT_MAX + 256];
-    USIZE SaltLen = StrLen(E->Salt);
-    USIZE PassLen = StrLen(Password);
+    USIZE SaltLen = StrLen(Salt);
     if (SaltLen + PassLen >= sizeof(Buf)) {
-        SpinLockReleaseIrq(&GUserLock, F);
+        SecureMemZero(Salt, sizeof(Salt));
         return INCORRECT_VALUE;
     }
 
-    MemCpy(Buf, E->Salt, SaltLen);
+    MemCpy(Buf, Salt, SaltLen);
     MemCpy(Buf + SaltLen, Password, PassLen);
 
     UINT8 Digest[SHA256_HASH_SIZE];
-    Sha256Hash((const UINT8 *)Buf, (UINT32)(SaltLen + PassLen), Digest);
+    Sha256Hash((CONST UINT8 *)Buf, (UINT32)(SaltLen + PassLen), Digest);
 
     CHAR Hex[SHA256_HASH_SIZE * 2 + 1];
     HexEncode(Digest, SHA256_HASH_SIZE, Hex);
 
-    BOOL Match = (StrCaseCmp(Hex, E->Hash) == 0);
+    BOOL Match = (StrCaseCmp(Hex, Hash) == 0);
 
-    volatile UINT8 *V = (volatile UINT8 *)Buf;
-    for (USIZE I = 0; I < SaltLen + PassLen; I++) V[I] = 0;
+    SecureMemZero(Buf,  sizeof(Buf));
+    SecureMemZero(Salt, sizeof(Salt));
+    SecureMemZero(Hash, sizeof(Hash));
 
-    SpinLockReleaseIrq(&GUserLock, F);
+    /* ---- Update failure counter ---- */
+    if (!Match) {
+        UINT32 Fails = __sync_add_and_fetch(&GFailCount, 1);
+        if (Fails >= USER_MAX_FAILS) {
+            __atomic_store_n(&GLockoutUntilMs,
+                             NowMs + USER_LOCKOUT_MS,
+                             __ATOMIC_RELAXED);
+            GFailCount = 0;
+        }
+    } else {
+        GFailCount = 0;
+    }
 
     return Match ? SUCCESS : PERMISSION_DENIED;
 }
@@ -402,7 +466,7 @@ UINT32 UserGetGroups(uid_t Uid, gid_t *OutGroups, UINT32 Max) {
 
     UINT32 N = 0;
 
-    const User *U = UserFindByUid(Uid);
+    CONST User *U = UserFindByUid(Uid);
     if (U && N < Max) OutGroups[N++] = U->Gid;
 
     for (UINT32 I = 0; I < GGroupCount && N < Max; I++) {
@@ -442,16 +506,16 @@ gid_t UserGetCurrentGid(VOID) {
     return __atomic_load_n(&GCurrentGid, __ATOMIC_RELAXED);
 }
 
-const User *UserGetCurrent(VOID) {
+CONST User *UserGetCurrent(VOID) {
     return UserFindByUid(UserGetCurrentUid());
 }
 
-const CHAR *UserGetCurrentName(VOID) {
+CONST CHAR *UserGetCurrentName(VOID) {
     STATIC CHAR NameBuf[USER_NAME_MAX];
     uid_t Uid = UserGetCurrentUid();
 
     UINTPTR F = SpinLockAcquireIrq(&GUserLock);
-    const User *U = NULLPTR;
+    CONST User *U = NULLPTR;
     for (UINT32 I = 0; I < GUserCount; I++) {
         if (GUsers[I].Uid == Uid) { U = &GUsers[I]; break; }
     }
@@ -464,13 +528,13 @@ const CHAR *UserGetCurrentName(VOID) {
  * Sudoers — parser
  * ============================================================================ */
 
-STATIC BOOL SudoersResolveUser(const CHAR *Name, uid_t *OutUid, BOOL *OutAll) {
+STATIC BOOL SudoersResolveUser(CONST CHAR *Name, uid_t *OutUid, BOOL *OutAll) {
     if (StrCaseCmp(Name, "ALL") == 0) {
         *OutAll = TRUE;
         *OutUid = 0;
         return TRUE;
     }
-    const User *U = UserFindByName(Name);
+    CONST User *U = UserFindByName(Name);
     if (!U) return FALSE;
     *OutAll = FALSE;
     *OutUid = U->Uid;
@@ -649,12 +713,12 @@ INT SudoersLoad(VOID) {
  * Sudoers — matching
  * ============================================================================ */
 
-STATIC BOOL SudoersCmdMatches(const CHAR *RulePath, const CHAR *CmdPath) {
+STATIC BOOL SudoersCmdMatches(CONST CHAR *RulePath, CONST CHAR *CmdPath) {
     if (StrCaseCmp(RulePath, "ALL") == 0) return TRUE;
     return StrCmp(RulePath, CmdPath) == 0;
 }
 
-SudoersResult SudoersCheck(uid_t Uid, const CHAR *CmdPath) {
+SudoersResult SudoersCheck(uid_t Uid, CONST CHAR *CmdPath) {
     if (!CmdPath || !CmdPath[0]) return SUDOERS_DENY;
     if (Uid == 0) return SUDOERS_ALLOW_NOPASSWD;   /* root always */
 
@@ -675,7 +739,7 @@ SudoersResult SudoersCheck(uid_t Uid, const CHAR *CmdPath) {
     return SUDOERS_DENY;
 }
 
-SudoersResult SudoersCheckByName(uid_t Uid, const CHAR *CmdName) {
+SudoersResult SudoersCheckByName(uid_t Uid, CONST CHAR *CmdName) {
     if (!CmdName || !CmdName[0]) return SUDOERS_DENY;
 
     /* Absolute path: check as-is. */
@@ -742,10 +806,10 @@ VOID UserDump(VOID) {
     SudoersDump();
 }
 
-INT UserSnapshotByName(const CHAR *Name, User *Out) {
+INT UserSnapshotByName(CONST CHAR *Name, User *Out) {
     if (!Name || !Out) return INCORRECT_VALUE;
     UINTPTR F = SpinLockAcquireIrq(&GUserLock);
-    const User *U = NULLPTR;
+    CONST User *U = NULLPTR;
     for (UINT32 I = 0; I < GUserCount; I++) {
         if (StrCmp(GUsers[I].Name, Name) == 0) { U = &GUsers[I]; break; }
     }
@@ -758,7 +822,7 @@ INT UserSnapshotByName(const CHAR *Name, User *Out) {
 INT UserSnapshotByUid(uid_t Uid, User *Out) {
     if (!Out) return INCORRECT_VALUE;
     UINTPTR F = SpinLockAcquireIrq(&GUserLock);
-    const User *U = NULLPTR;
+    CONST User *U = NULLPTR;
     for (UINT32 I = 0; I < GUserCount; I++) {
         if (GUsers[I].Uid == Uid) { U = &GUsers[I]; break; }
     }
@@ -771,4 +835,25 @@ INT UserSnapshotByUid(uid_t Uid, User *Out) {
 UINT32 UserGroupCount(uid_t Uid) {
     gid_t Tmp[USER_MAX_GROUPS_PER_TASK];
     return UserGetGroups(Uid, Tmp, USER_MAX_GROUPS_PER_TASK);
+}
+
+BOOL UserAnyPasswordSet(VOID) {
+    UINTPTR F = SpinLockAcquireIrq(&GUserLock);
+    BOOL Any = (GShadowCount > 0);
+    SpinLockReleaseIrq(&GUserLock, F);
+    return Any;
+}
+
+BOOL UserHasPassword(CONST CHAR *Name) {
+    if (!Name) return FALSE;
+    UINTPTR F = SpinLockAcquireIrq(&GUserLock);
+    BOOL Has = FALSE;
+    for (UINT32 I = 0; I < GShadowCount; I++) {
+        if (StrCmp(GShadow[I].Name, Name) == 0 && GShadow[I].Valid) {
+            Has = TRUE;
+            break;
+        }
+    }
+    SpinLockReleaseIrq(&GUserLock, F);
+    return Has;
 }

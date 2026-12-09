@@ -24,8 +24,8 @@ typedef struct KDriver {
 VOID KDriverInit(VOID);
 INT KDriverRegister(KDriver *Driver);
 INT KDriverUnregister(KDriver *Driver);
-KDriver* KDriverGenerateStruct(const CHAR *Name, UINT8 DCL, BOOL Initialized, VOID *Priv, KDriverCallback ShutdownCallback);
-KDriver* KDriverFindByName(const CHAR *Name);
+KDriver* KDriverGenerateStruct(CONST CHAR *Name, UINT8 DCL, BOOL Initialized, VOID *Priv, KDriverCallback ShutdownCallback);
+KDriver* KDriverFindByName(CONST CHAR *Name);
 UINT32 KDriverGetCount(VOID);
 VOID* KDriverGetPrivate(KDriver *Driver, USIZE Size);
 KDriver* KDriverGetByIndex(UINT32 Index);

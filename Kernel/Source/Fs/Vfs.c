@@ -5,12 +5,14 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Lib/StdIo.h>
+#include <Scheduler.h>
 #include <Fs/Exfat.h>
 #include <Fs/Fat32.h>
 #include <SpinLock.h>
 #include <Basecon.h>
 #include <Fs/Vfs.h>
 #include <Return.h>
+#include <Cred.h>
 
 typedef struct DriveMount {
     CHAR DriveName[DRIVE_NAME_MAX];
@@ -23,7 +25,7 @@ typedef struct DriveMount {
 
 STATIC FileSystem *GFsList = NULLPTR;
 STATIC DriveMount *GDriveMounts = NULLPTR;
-STATIC volatile UINT64 GNextIno = 1;
+STATIC VOLATILE UINT64 GNextIno = 1;
 
 VfsInode *VfsRootInode = NULLPTR;
 VfsInode *VfsCurrentDir = NULLPTR;
@@ -32,7 +34,7 @@ CHAR VfsCurrentDrive[DRIVE_NAME_MAX] = "";
 
 STATIC SpinLock GVfsLock;
 
-STATIC INT VfsNamespaceLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result);
+STATIC INT VfsNamespaceLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result);
 STATIC INT VfsNamespaceReadDir(VfsInode *Dir, UINT64 *Pos, CHAR *Name,
                                UINT32 *NameLen, UINT32 *Type);
 STATIC INT VfsNamespaceGetName(VfsInode *Inode, CHAR *Name, INT MaxLen);
@@ -43,7 +45,7 @@ STATIC VfsOperations GNamespaceOps = {
     .GetName = VfsNamespaceGetName,
 };
 
-STATIC VOID VfsCopyName(CHAR *Dst, const CHAR *Src, USIZE Max) {
+STATIC VOID VfsCopyName(CHAR *Dst, CONST CHAR *Src, USIZE Max) {
     if (!Dst || Max == 0) return;
     if (!Src) { Dst[0] = '\0'; return; }
     StrnCpy(Dst, Src, Max - 1);
@@ -54,7 +56,7 @@ STATIC VOID VfsCopyName(CHAR *Dst, const CHAR *Src, USIZE Max) {
  * Internal (locked) — operate on GDriveMounts under GVfsLock
  * ============================================================================ */
 
-STATIC DriveMount *VfsFindDriveMountLocked(const CHAR *Name) {
+STATIC DriveMount *VfsFindDriveMountLocked(CONST CHAR *Name) {
     if (!Name || !Name[0]) return NULLPTR;
     for (DriveMount *M = GDriveMounts; M; M = M->Next) {
         if (StrCaseCmp(M->DriveName, Name) == 0) return M;
@@ -62,7 +64,7 @@ STATIC DriveMount *VfsFindDriveMountLocked(const CHAR *Name) {
     return NULLPTR;
 }
 
-STATIC DriveMount *VfsFindDriveMount(const CHAR *Name) {
+STATIC DriveMount *VfsFindDriveMount(CONST CHAR *Name) {
     UINTPTR Flags = SpinLockAcquireIrq(&GVfsLock);
     DriveMount *M = VfsFindDriveMountLocked(Name);
     SpinLockReleaseIrq(&GVfsLock, Flags);
@@ -116,7 +118,7 @@ STATIC DriveMount *VfsMountForInode(VfsInode *Inode) {
  * Namespace ops
  * ============================================================================ */
 
-STATIC INT VfsNamespaceLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
+STATIC INT VfsNamespaceLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result) {
     (VOID)Dir;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GVfsLock);
@@ -166,7 +168,7 @@ STATIC INT VfsNamespaceGetName(VfsInode *Inode, CHAR *Name, INT MaxLen) {
  * Path parsing
  * ============================================================================ */
 
-STATIC INT VfsNormalizeRelPath(const CHAR *Path, CHAR *Out, USIZE OutSize) {
+STATIC INT VfsNormalizeRelPath(CONST CHAR *Path, CHAR *Out, USIZE OutSize) {
     if (!Path || !Out || OutSize == 0) return -1;
     if (Path[0] == '\0') { StrCpy(Out, "/"); return 0; }
     if (Path[0] == '/') {
@@ -178,7 +180,7 @@ STATIC INT VfsNormalizeRelPath(const CHAR *Path, CHAR *Out, USIZE OutSize) {
     return 0;
 }
 
-const CHAR *VfsDetectFilesystemAt(Disk *Dev, UINT64 StartLba) {
+CONST CHAR *VfsDetectFilesystemAt(Disk *Dev, UINT64 StartLba) {
     if (!Dev || !Dev->Read) return NULLPTR;
 
     /* ISO9660: 2048-byte sectors */
@@ -220,13 +222,13 @@ const CHAR *VfsDetectFilesystemAt(Disk *Dev, UINT64 StartLba) {
     return NULLPTR;
 }
 
-const CHAR *VfsDetectFilesystem(Disk *Dev) {
+CONST CHAR *VfsDetectFilesystem(Disk *Dev) {
     return VfsDetectFilesystemAt(Dev, 0);
 }
 
-INT VfsParsePath(const CHAR *Path, CHAR *DriveOut, CHAR *RelOut, USIZE OutSize) {
-    const CHAR *Sep;
-    const CHAR *After;
+INT VfsParsePath(CONST CHAR *Path, CHAR *DriveOut, CHAR *RelOut, USIZE OutSize) {
+    CONST CHAR *Sep;
+    CONST CHAR *After;
     USIZE DriveLen;
 
     if (!Path || !DriveOut || !RelOut || OutSize == 0) return -1;
@@ -264,7 +266,7 @@ INT VfsParsePath(const CHAR *Path, CHAR *DriveOut, CHAR *RelOut, USIZE OutSize) 
  * Walk
  * ============================================================================ */
 
-STATIC INT VfsWalkWithin(VfsInode *Start, const CHAR *RelPath,
+STATIC INT VfsWalkWithin(VfsInode *Start, CONST CHAR *RelPath,
                           VfsInode *Ceiling, VfsInode **Result) {
     VfsInode *Current;
     CHAR PathCopy[PATH_MAX];
@@ -331,7 +333,7 @@ STATIC INT VfsWalkWithin(VfsInode *Start, const CHAR *RelPath,
     return 0;
 }
 
-INT VfsWalk(VfsInode *Dir, const CHAR *Path, VfsInode **Result) {
+INT VfsWalk(VfsInode *Dir, CONST CHAR *Path, VfsInode **Result) {
     CHAR DriveName[DRIVE_NAME_MAX];
     CHAR RelPath[PATH_MAX];
     DriveMount *M;
@@ -394,7 +396,7 @@ INT VfsWalk(VfsInode *Dir, const CHAR *Path, VfsInode **Result) {
     return VfsWalkWithin(Dir, Path, VfsRootInode, Result);
 }
 
-INT VfsLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
+INT VfsLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result) {
     if (!Dir || !Name || !Result) return -1;
     if (Dir->IMode != FT_DIR) return -1;
     if (!Dir->IOp || !Dir->IOp->Lookup) return -1;
@@ -410,12 +412,12 @@ STATIC VOID VfsStripTrailingSlashes(CHAR *Path) {
     }
 }
 
-INT VfsResolvePath(VfsInode *BaseDir, const CHAR *Path,
+INT VfsResolvePath(VfsInode *BaseDir, CONST CHAR *Path,
                    VfsInode **Parent, CHAR *Name, BOOL FollowLast) {
     CHAR FullPath[PATH_MAX];
     CHAR DriveName[DRIVE_NAME_MAX];
     CHAR RelPath[PATH_MAX];
-    const CHAR *LastSlash;
+    CONST CHAR *LastSlash;
     CHAR ParentRel[PATH_MAX];
     DriveMount *M;
 
@@ -498,7 +500,7 @@ INT VfsResolvePath(VfsInode *BaseDir, const CHAR *Path,
     return 0;
 }
 
-INT VfsWalkParent(VfsInode *Dir, const CHAR *Path, VfsInode **Parent, CHAR *Name) {
+INT VfsWalkParent(VfsInode *Dir, CONST CHAR *Path, VfsInode **Parent, CHAR *Name) {
     return VfsResolvePath(Dir, Path, Parent, Name, FALSE);
 }
 
@@ -516,16 +518,16 @@ INT VfsRegisterFs(FileSystem *Fs) {
     return 0;
 }
 
-STATIC FileSystem *VfsFindFsLocked(const CHAR *Name) {
+STATIC FileSystem *VfsFindFsLocked(CONST CHAR *Name) {
     for (FileSystem *F = GFsList; F; F = F->Next) {
         if (StrCaseCmp(F->Name, Name) == 0) return F;
     }
     return NULLPTR;
 }
 
-STATIC INT VfsMountExInternal(const char *FsName, Disk *Dev,
+STATIC INT VfsMountExInternal(CONST char *FsName, Disk *Dev,
                               UINT64 StartLba, UINT64 SectorCount,
-                              const CHAR *MountName, VfsInode **Root,
+                              CONST CHAR *MountName, VfsInode **Root,
                               BOOL ChangeCwd) {
     if (!Dev) return -1;
 
@@ -562,7 +564,7 @@ STATIC INT VfsMountExInternal(const char *FsName, Disk *Dev,
     }
 
     /* FS detection ... (без изменений) */
-    const CHAR *RealFsName = NULLPTR;
+    CONST CHAR *RealFsName = NULLPTR;
     if (!FsName || FsName[0] == '\0' || StrCaseCmp(FsName, "auto") == 0) {
         RealFsName = VfsDetectFilesystemAt(Dev, StartLba);
         if (!RealFsName) {
@@ -640,21 +642,21 @@ STATIC INT VfsMountExInternal(const char *FsName, Disk *Dev,
     return 0;
 }
 
-INT VfsMountEx(const char *FsName, Disk *Dev,
+INT VfsMountEx(CONST char *FsName, Disk *Dev,
                UINT64 StartLba, UINT64 SectorCount,
-               const CHAR *MountName, VfsInode **Root) {
+               CONST CHAR *MountName, VfsInode **Root) {
     return VfsMountExInternal(FsName, Dev, StartLba, SectorCount,
                               MountName, Root, TRUE);
 }
 
-INT VfsMountExNoCd(const char *FsName, Disk *Dev,
+INT VfsMountExNoCd(CONST char *FsName, Disk *Dev,
                    UINT64 StartLba, UINT64 SectorCount,
-                   const CHAR *MountName, VfsInode **Root) {
+                   CONST CHAR *MountName, VfsInode **Root) {
     return VfsMountExInternal(FsName, Dev, StartLba, SectorCount,
                               MountName, Root, FALSE);
 }
 
-INT VfsMount(const char *FsName, Disk *Dev,
+INT VfsMount(CONST char *FsName, Disk *Dev,
              UINT64 StartLba, UINT64 SectorCount, VfsInode **Root) {
     return VfsMountEx(FsName, Dev, StartLba, SectorCount, NULLPTR, Root);
 }
@@ -680,7 +682,7 @@ INT VfsUnmount(VfsInode *Root) {
     return VfsUnmountDrive(NameBuf);
 }
 
-INT VfsUnmountDrive(const CHAR *DriveName) {
+INT VfsUnmountDrive(CONST CHAR *DriveName) {
     if (!DriveName) return -1;
 
     // Phase 1: under the lock — remove from the list and detach the current directory
@@ -722,9 +724,16 @@ INT VfsUnmountDrive(const CHAR *DriveName) {
     SpinLockReleaseIrq(&GVfsLock, Flags);
 
     // Phase 2: outside the lock — Sync and Unmount (may do I/O)
-    VfsSync(Root);
+    INT SyncRc = VfsSync(Root);
+    if (SyncRc != SUCCESS) {
+        StdErrPrintf("vfs: sync failed on %s (%d), data may be lost\n",
+                     DriveName, SyncRc);
+    }
     if (Root && Root->IOp && Root->IOp->Unmount) {
-        Root->IOp->Unmount(Root);
+        INT UnmountRc = Root->IOp->Unmount(Root);
+	if (UnmountRc != SUCCESS)
+            StdErrPrintf("vfs: unmount failed on %s (%d)\n", 
+                         DriveName, UnmountRc);
     }
 
     VfsInodeUnref(Root);
@@ -760,11 +769,40 @@ INT VfsListMountedDrives(CHAR *Buf, USIZE BufSize) {
     return (INT)Pos;
 }
 
+INT VfsCheckAccess(VfsInode *Inode, UINT32 Want) {
+    if (!Inode) RETURN(NO_OBJECT);
+    if (Want == 0) RETURN(SUCCESS);
+
+    Task *T = GetCurrentTask();
+    if (!T) RETURN(PERMISSION_DENIED);
+
+    if (T->Euid == 0) {
+    	if (Inode->IMode == FT_DIR) RETURN(SUCCESS);
+    	if ((Want & 1) && (Inode->IMode & 0111) == 0) {
+            /* fall through */
+    	} else {
+            RETURN(SUCCESS);
+    	}
+    }
+
+    UINT32 Bits;
+    if (T->Euid == Inode->IUid) {
+        Bits = (Inode->IMode >> 6) & 7;
+    } else if (CredInGroup(T, Inode->IGid)) {
+        Bits = (Inode->IMode >> 3) & 7;
+    } else {
+        Bits = Inode->IMode & 7;
+    }
+
+    if ((Bits & Want) == Want) RETURN(SUCCESS);
+    RETURN(PERMISSION_DENIED);
+}
+
 /* ============================================================================
  * File API — does not take the global lock (works with already-obtained inodes)
  * ============================================================================ */
 
-INT VfsOpen(VfsInode *Dir, const CHAR *Path, UINT32 Flags, VfsFile **File) {
+INT VfsOpen(VfsInode *Dir, CONST CHAR *Path, UINT32 Flags, VfsFile **File) {
     VfsInode *Inode = NULLPTR;
     VfsInode *Parent;
     CHAR Name[NAME_MAX];
@@ -773,17 +811,35 @@ INT VfsOpen(VfsInode *Dir, const CHAR *Path, UINT32 Flags, VfsFile **File) {
     if (!Path || !File) return -1;
 
     if (VfsWalk(Dir, Path, &Inode) != 0) {
-        if (!(Flags & VFS_O_CREAT)) return -1;
-        if (VfsResolvePath(Dir, Path, &Parent, Name, FALSE) != 0) return -1;
+        if (!(Flags & VFS_O_CREAT)) RETURN(PERMISSION_DENIED);
+
+        if (VfsResolvePath(Dir, Path, &Parent, Name, FALSE) != 0) {
+            RETURN(PERMISSION_DENIED);
+        }
         if (Name[0] == '\0' || !Parent->IOp || !Parent->IOp->Create) {
             VfsInodeUnref(Parent);
-            return -1;
+            RETURN(PERMISSION_DENIED);
         }
-        if (Parent->IOp->Create(Parent, Name, FT_REG_FILE, &Inode) != 0) {
+
+        /* Creating in a directory requires write+exec on the
+         * directory (Unix: W to add a name, X to traverse). */
+        if (VfsCheckAccess(Parent, 2 | 1) != SUCCESS) {
             VfsInodeUnref(Parent);
-            return -1;
+            RETURN(PERMISSION_DENIED);
         }
+
+        INT Cr = Parent->IOp->Create(Parent, Name, FT_REG_FILE, &Inode);
         VfsInodeUnref(Parent);
+        if (Cr != SUCCESS) RETURN(Cr);
+    }
+
+    /* Existing inode: check access according to flags. */
+    UINT32 Want = 0;
+    if (Flags & VFS_O_READ)  Want |= 4;
+    if (Flags & VFS_O_WRITE) Want |= 2;
+    if (Want != 0 && VfsCheckAccess(Inode, Want) != SUCCESS) {
+        VfsInodeUnref(Inode);
+        RETURN(PERMISSION_DENIED);
     }
 
     if ((Flags & VFS_O_TRUNC) && Inode->IMode == FT_REG_FILE &&
@@ -827,7 +883,7 @@ INT VfsRead(VfsFile *File, VOID *Buf, UINT32 Size, UINT32 *Read) {
     return Ret;
 }
 
-INT VfsWrite(VfsFile *File, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+INT VfsWrite(VfsFile *File, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     if (!File || !File->FInode || !File->FInode->IFop || !File->FInode->IFop->Write)
         return -1;
     if (File->FFlags && !(File->FFlags & VFS_O_WRITE)) return -1;
@@ -853,7 +909,7 @@ INT VfsSeek(VfsFile *File, UINT64 Offset, INT Whence) {
     return 0;
 }
 
-INT VfsMkdir(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
+INT VfsMkdir(VfsInode *Dir, CONST CHAR *Path, UINT32 Mode, VfsInode **Result) {
     VfsInode *Parent;
     CHAR Name[NAME_MAX];
 
@@ -864,8 +920,13 @@ INT VfsMkdir(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
         VfsInodeUnref(Parent);
         return -1;
     }
+
+    if (VfsCheckAccess(Parent, 2 | 1) != SUCCESS) {
+        VfsInodeUnref(Parent);
+        RETURN(PERMISSION_DENIED);
+    }
 	
-	VfsInode *Existing = NULLPTR;
+    VfsInode *Existing = NULLPTR;
     if (Parent->IOp->Lookup &&
         Parent->IOp->Lookup(Parent, Name, &Existing) == SUCCESS) {
         VfsInodeUnref(Existing);
@@ -878,7 +939,7 @@ INT VfsMkdir(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
     return Ret;
 }
 
-INT VfsRmdir(VfsInode *Dir, const CHAR *Path) {
+INT VfsRmdir(VfsInode *Dir, CONST CHAR *Path) {
     VfsInode *Parent;
     CHAR Name[NAME_MAX];
 
@@ -887,6 +948,11 @@ INT VfsRmdir(VfsInode *Dir, const CHAR *Path) {
     if (Name[0] == '\0' || !Parent->IOp || !Parent->IOp->Rmdir) {
         VfsInodeUnref(Parent);
         return -1;
+    }
+
+    if (VfsCheckAccess(Parent, 2 | 1) != SUCCESS) {
+        VfsInodeUnref(Parent);
+        RETURN(PERMISSION_DENIED);
     }
 
     INT Ret = Parent->IOp->Rmdir(Parent, Name);
@@ -899,10 +965,11 @@ INT VfsReadDir(VfsInode *Dir, UINT64 *Pos, CHAR *Name,
     if (!Dir || !Pos || !Name || !NameLen || !Type) return -1;
     if (Dir->IMode != FT_DIR) return -1;
     if (!Dir->IOp || !Dir->IOp->ReadDir) return -1;
+    if (VfsCheckAccess(Dir, 4 | 1) != SUCCESS) RETURN(PERMISSION_DENIED);
     return Dir->IOp->ReadDir(Dir, Pos, Name, NameLen, Type);
 }
 
-INT VfsCreate(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
+INT VfsCreate(VfsInode *Dir, CONST CHAR *Path, UINT32 Mode, VfsInode **Result) {
     VfsInode *Parent;
     CHAR Name[NAME_MAX];
 
@@ -912,8 +979,13 @@ INT VfsCreate(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
         VfsInodeUnref(Parent);
         return -1;
     }
+
+    if (VfsCheckAccess(Parent, 2 | 1) != SUCCESS) {
+        VfsInodeUnref(Parent);
+        RETURN(PERMISSION_DENIED);
+    }
 	
-	VfsInode *Existing = NULLPTR;
+    VfsInode *Existing = NULLPTR;
     if (Parent->IOp->Lookup &&
         Parent->IOp->Lookup(Parent, Name, &Existing) == SUCCESS) {
         VfsInodeUnref(Existing);
@@ -926,7 +998,7 @@ INT VfsCreate(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result) {
     return Ret;
 }
 
-INT VfsUnlink(VfsInode *Dir, const CHAR *Path) {
+INT VfsUnlink(VfsInode *Dir, CONST CHAR *Path) {
     VfsInode *Parent;
     CHAR Name[NAME_MAX];
 
@@ -937,11 +1009,22 @@ INT VfsUnlink(VfsInode *Dir, const CHAR *Path) {
         return -1;
     }
 
+    if (VfsCheckAccess(Parent, 2 | 1) != SUCCESS) {
+        VfsInodeUnref(Parent);
+        RETURN(PERMISSION_DENIED);
+    }
+
     VfsInode *Existing = NULLPTR;
     if (!Parent->IOp->Lookup ||
         Parent->IOp->Lookup(Parent, Name, &Existing) != SUCCESS) {
         VfsInodeUnref(Parent);
         RETURN(NOT_FOUND);
+    }
+    Task *T = GetCurrentTask();
+    if (T && T->Euid != 0 && Existing->IUid != T->Euid) {
+        VfsInodeUnref(Existing);
+        VfsInodeUnref(Parent);
+        RETURN(PERMISSION_DENIED);
     }
     VfsInodeUnref(Existing);
 
@@ -950,8 +1033,8 @@ INT VfsUnlink(VfsInode *Dir, const CHAR *Path) {
     return Ret;
 }
 
-INT VfsRename(VfsInode *OldDir, const CHAR *OldPath,
-              VfsInode *NewDir, const CHAR *NewPath) {
+INT VfsRename(VfsInode *OldDir, CONST CHAR *OldPath,
+              VfsInode *NewDir, CONST CHAR *NewPath) {
     VfsInode *OldParent, *NewParent;
     CHAR OldName[NAME_MAX], NewName[NAME_MAX];
 
@@ -989,7 +1072,12 @@ INT VfsStat(VfsInode *Inode, VfsStats *Stat) {
 }
 
 INT VfsChmod(VfsInode *Inode, UINT32 Mode) {
-    if (!Inode || !Inode->IOp || !Inode->IOp->Chmod) return -1;
+    if (!Inode || !Inode->IOp || !Inode->IOp->Chmod) RETURN(NOT_SUPPORTED);
+
+    Task *T = GetCurrentTask();
+    if (T && T->Euid != 0 && Inode->IUid != T->Euid) {
+        RETURN(PERMISSION_DENIED);
+    }
     return Inode->IOp->Chmod(Inode, Mode);
 }
 
@@ -1001,10 +1089,14 @@ INT VfsSync(VfsInode *Inode) {
 }
 
 INT VfsChown(VfsInode *Inode, UINT32 Uid, UINT32 Gid) {
-    if (!Inode) return -1;
+    if (!Inode) RETURN(NO_OBJECT);
+
+    Task *T = GetCurrentTask();
+    if (!T || T->Euid != 0) RETURN(PERMISSION_DENIED);
+
     Inode->IUid = Uid;
     Inode->IGid = Gid;
-    return 0;
+    RETURN(SUCCESS);
 }
 
 /* ============================================================================
@@ -1072,7 +1164,7 @@ INT VfsParent(VfsInode *Inode, VfsInode **Parent) {
  * Current directory
  * ============================================================================ */
 
-INT VfsCd(VfsInode **Dir, const CHAR *Path) {
+INT VfsCd(VfsInode **Dir, CONST CHAR *Path) {
     VfsInode *NewDir;
 
     if (!Dir || !Path) return -1;
@@ -1080,6 +1172,11 @@ INT VfsCd(VfsInode **Dir, const CHAR *Path) {
     if (NewDir->IMode != FT_DIR) {
         VfsInodeUnref(NewDir);
         return -1;
+    }
+
+    if (VfsCheckAccess(NewDir, 1) != SUCCESS) {
+        VfsInodeUnref(NewDir);
+        RETURN(PERMISSION_DENIED);
     }
 
     UINTPTR Flags = SpinLockAcquireIrq(&GVfsLock);
@@ -1160,8 +1257,8 @@ INT VfsBuildPath(VfsInode *Inode, CHAR *Buffer, INT MaxLen) {
 
 VOID VfsUpdateCurrentPath(VOID) {
     CHAR Prompt[256];
-    const CHAR *DisplayPath;
-    const CHAR *Sep;
+    CONST CHAR *DisplayPath;
+    CONST CHAR *Sep;
     DriveMount *M;
     USIZE Len;
 
@@ -1265,7 +1362,7 @@ INT VfsGetPathDepth(VfsInode *Inode) {
     return Depth;
 }
 
-INT BuildCurrentPath(VfsInode *Dir, const CHAR *Component, CHAR *Out) {
+INT BuildCurrentPath(VfsInode *Dir, CONST CHAR *Component, CHAR *Out) {
     CHAR BasePath[PATH_MAX];
 
     if (!Dir || !Out) return -1;

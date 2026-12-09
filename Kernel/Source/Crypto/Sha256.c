@@ -4,7 +4,7 @@
 #include <Crypto/Rng.h>
 #include <Lib/String.h>
 
-STATIC const UINT32 K[64] = {
+STATIC CONST UINT32 K[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -24,12 +24,12 @@ STATIC const UINT32 K[64] = {
 
 STATIC INLINE UINT32 Swap32(UINT32 X) {
     #ifdef __x86_64__
-    asm volatile ("bswap %0" : "+r"(X));
+    asm VOLATILE ("bswap %0" : "+r"(X));
     #endif
     return X;
 }
 
-STATIC INLINE VOID Sha256Transform(Sha256Ctx *Ctx, const UINT8 *Block) {
+STATIC INLINE VOID Sha256Transform(Sha256Ctx *Ctx, CONST UINT8 *Block) {
     UINT32 W[64];
     UINT32 S[8];
     UINT32 T1, T2;
@@ -84,7 +84,7 @@ VOID Sha256Init(Sha256Ctx *Ctx) {
     MemSet(Ctx->Buffer, 0, SHA256_BLOCK_SIZE);
 }
 
-VOID Sha256Update(Sha256Ctx *Ctx, const UINT8 *Data, UINT32 Len) {
+VOID Sha256Update(Sha256Ctx *Ctx, CONST UINT8 *Data, UINT32 Len) {
     UINT32 BufferFree;
     UINT32 CopyLen;
 
@@ -146,7 +146,7 @@ VOID Sha256Final(Sha256Ctx *Ctx, UINT8 *OutHash) {
     RngMemZero(Ctx, sizeof(Sha256Ctx));
 }
 
-VOID Sha256Hash(const UINT8 *Data, UINT32 Len, UINT8 *OutHash) {
+VOID Sha256Hash(CONST UINT8 *Data, UINT32 Len, UINT8 *OutHash) {
     Sha256Ctx Ctx;
 
     if (!Data || !OutHash) return;
@@ -156,8 +156,8 @@ VOID Sha256Hash(const UINT8 *Data, UINT32 Len, UINT8 *OutHash) {
     Sha256Final(&Ctx, OutHash);
 }
 
-STATIC const struct {
-    const CHAR *Input;
+STATIC CONST struct {
+    CONST CHAR *Input;
     UINT8 Expected[32];
 } TestVectors[] = {
     {"", {
@@ -186,7 +186,7 @@ INT Sha256SelfTest(VOID) {
     INT Failed = 0;
 
     for (I = 0; I < sizeof(TestVectors) / sizeof(TestVectors[0]); I++) {
-        Sha256Hash((const UINT8*)TestVectors[I].Input, 
+        Sha256Hash((CONST UINT8*)TestVectors[I].Input, 
                    (UINT32)StrLen(TestVectors[I].Input), 
                    Hash);
 

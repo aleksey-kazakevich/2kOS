@@ -17,8 +17,8 @@
  * Helpers
  * ============================================================================ */
 
-STATIC VOID HexEncode(const UINT8 *Data, USIZE Len, CHAR *Out) {
-    STATIC const CHAR Hex[] = "0123456789abcdef";
+STATIC VOID HexEncode(CONST UINT8 *Data, USIZE Len, CHAR *Out) {
+    STATIC CONST CHAR Hex[] = "0123456789abcdef";
     for (USIZE I = 0; I < Len; I++) {
         Out[I*2]   = Hex[Data[I] >> 4];
         Out[I*2+1] = Hex[Data[I] & 0xF];
@@ -41,7 +41,7 @@ STATIC VOID GenerateSaltHex(CHAR *Out, USIZE HexLen) {
 }
 
 /* Compute SHA-256(salt || password) as lowercase hex. */
-STATIC VOID ComputePasswordHash(const CHAR *Salt, const CHAR *Password,
+STATIC VOID ComputePasswordHash(CONST CHAR *Salt, CONST CHAR *Password,
                                 CHAR *OutHex) {
     CHAR Buf[USER_SALT_MAX + 256];
     USIZE SL = StrLen(Salt);
@@ -54,10 +54,10 @@ STATIC VOID ComputePasswordHash(const CHAR *Salt, const CHAR *Password,
     MemCpy(Buf + SL, Password, PL);
 
     UINT8 Digest[SHA256_HASH_SIZE];
-    Sha256Hash((const UINT8 *)Buf, (UINT32)(SL + PL), Digest);
+    Sha256Hash((CONST UINT8 *)Buf, (UINT32)(SL + PL), Digest);
     HexEncode(Digest, SHA256_HASH_SIZE, OutHex);
 
-    volatile UINT8 *V = (volatile UINT8 *)Buf;
+    VOLATILE UINT8 *V = (VOLATILE UINT8 *)Buf;
     for (USIZE I = 0; I < SL + PL; I++) V[I] = 0;
 }
 
@@ -65,7 +65,7 @@ STATIC VOID ComputePasswordHash(const CHAR *Salt, const CHAR *Password,
  * Filesystem helpers for setuproot / user add / user del
  * ============================================================================ */
 
-STATIC VfsInode *EnsureDir(VfsInode *Parent, const CHAR *Name) {
+STATIC VfsInode *EnsureDir(VfsInode *Parent, CONST CHAR *Name) {
     VfsInode *Existing = NULLPTR;
     if (VfsWalk(Parent, Name, &Existing) == SUCCESS) {
         if (Existing->IMode == FT_DIR) return Existing;
@@ -73,7 +73,10 @@ STATIC VfsInode *EnsureDir(VfsInode *Parent, const CHAR *Name) {
         return NULLPTR;
     }
     VfsInode *New = NULLPTR;
-    if (VfsMkdir(Parent, Name, FT_DIR, &New) == SUCCESS) return New;
+    if (VfsMkdir(Parent, Name, FT_DIR | 0755, &New) == SUCCESS) {
+        VfsChmod(New, 0755);
+        return New;
+    }
     return NULLPTR;
 }
 
@@ -87,8 +90,8 @@ STATIC VfsInode *EnsureHome(VOID) {
     return EnsureDir(Base, "home");
 }
 
-STATIC INT WriteFileRaw(VfsInode *Dir, const CHAR *Name,
-                        const CHAR *Content, UINT32 Len,
+STATIC INT WriteFileRaw(VfsInode *Dir, CONST CHAR *Name,
+                        CONST CHAR *Content, UINT32 Len,
                         UINT32 Uid, UINT32 Gid, UINT32 Mode) {
     VfsFile *F = NULLPTR;
     INT Rc = VfsOpen(Dir, Name,
@@ -104,9 +107,8 @@ STATIC INT WriteFileRaw(VfsInode *Dir, const CHAR *Name,
     /* Set owner / mode on the inode if the FS supports it. */
     VfsInode *I = NULLPTR;
     if (VfsWalk(Dir, Name, &I) == SUCCESS) {
-        I->IUid = Uid;
-        I->IGid = Gid;
-        I->IMode = (I->IMode & 0xF000u) | (Mode & 0x0FFFu);
+        VfsChmod(I, Mode);
+        VfsChown(I, Uid, Gid);
         VfsInodeUnref(I);
     }
     return SUCCESS;
@@ -145,7 +147,7 @@ STATIC INT ReadSudoers(VfsInode *EtcDir, CHAR *Buf, USIZE BufSize,
 /* Append one line to /etc/sudoers. If the exact same line already exists,
  * do nothing. If the file already has a grant for this user, do nothing
  * (the caller is responsible for not duplicating). */
-STATIC INT AppendSudoersLine(VfsInode *EtcDir, const CHAR *Line) {
+STATIC INT AppendSudoersLine(VfsInode *EtcDir, CONST CHAR *Line) {
     if (!EtcDir || !Line || !Line[0]) RETURN(INCORRECT_VALUE);
 
     CHAR Buf[SUDOERS_BUF_MAX];
@@ -173,7 +175,7 @@ STATIC INT AppendSudoersLine(VfsInode *EtcDir, const CHAR *Line) {
 
 /* Remove every non-comment line whose first field (up to space/tab)
  * equals UserName. Returns SUCCESS even if the file did not exist. */
-STATIC INT RemoveSudoersUser(VfsInode *EtcDir, const CHAR *UserName) {
+STATIC INT RemoveSudoersUser(VfsInode *EtcDir, CONST CHAR *UserName) {
     if (!EtcDir || !UserName || !UserName[0]) RETURN(INCORRECT_VALUE);
 
     CHAR Buf[SUDOERS_BUF_MAX];
@@ -221,7 +223,7 @@ STATIC INT RemoveSudoersUser(VfsInode *EtcDir, const CHAR *UserName) {
 
 /* True if the sudoers file already contains a grant whose first field
  * equals UserName (non-comment). */
-STATIC BOOL SudoersHasGrantForUser(VfsInode *EtcDir, const CHAR *UserName) {
+STATIC BOOL SudoersHasGrantForUser(VfsInode *EtcDir, CONST CHAR *UserName) {
     if (!EtcDir || !UserName || !UserName[0]) return FALSE;
 
     CHAR Buf[SUDOERS_BUF_MAX];
@@ -251,7 +253,7 @@ STATIC BOOL SudoersHasGrantForUser(VfsInode *EtcDir, const CHAR *UserName) {
  * setuproot
  * ============================================================================ */
 
-STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT UserSetupRoot(INT ArgC, CONST CHAR *ArgV[]) {
     (VOID)ArgC; (VOID)ArgV;
 
     Task *Cur = GetCurrentTask();
@@ -280,7 +282,7 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
                      "overwriting as root\n");
     } else {
         /* Bootstrap: allow guest or root. */
-        if (Cur->Euid != 0 && Cur->Euid != UID_GUEST) {
+        if (Cur->Euid != 0) {
             StdErrPrintf("user setuproot: only root or guest may run "
                          "bootstrap\n");
             return -1;
@@ -304,11 +306,9 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
 
     /* 3. Create home directories. */
     VfsInode *RootHome  = EnsureDir(HomeDir, "root");
-    VfsInode *GuestHome = EnsureDir(HomeDir, "guest");
-    if (!RootHome || !GuestHome) {
+    if (!RootHome) {
         StdErrPrintf("user setuproot: cannot create home directories\n");
         if (RootHome)  VfsInodeUnref(RootHome);
-        if (GuestHome) VfsInodeUnref(GuestHome);
         VfsInodeUnref(HomeDir);
         VfsInodeUnref(EtcDir);
         return -1;
@@ -317,20 +317,16 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
     /* 4. Generate a password for root. For bootstrap we ask for one. */
     CHAR RootPass[256];
     RootPass[0] = '\0';
-    if (Cur->Euid == 0 || Cur->Euid == UID_GUEST) {
+    if (Cur->Euid == 0) {
         if (!PromptLine("New root password: ", RootPass, sizeof(RootPass), FALSE) ||
             RootPass[0] == '\0') {
-            /* Allow empty password only if the caller is root. */
-            if (Cur->Euid != 0) {
-                StdErrPrintf("user setuproot: root password required\n");
-                volatile UINT8 *V = (volatile UINT8 *)RootPass;
-                for (USIZE I = 0; I < sizeof(RootPass); I++) V[I] = 0;
-                VfsInodeUnref(RootHome);
-                VfsInodeUnref(GuestHome);
-                VfsInodeUnref(HomeDir);
-                VfsInodeUnref(EtcDir);
-                return -1;
-            }
+            StdErrPrintf("user setuproot: root password required\n");
+            VOLATILE UINT8 *V = (VOLATILE UINT8 *)RootPass;
+            for (USIZE I = 0; I < sizeof(RootPass); I++) V[I] = 0;
+            VfsInodeUnref(RootHome);
+            VfsInodeUnref(HomeDir);
+            VfsInodeUnref(EtcDir);
+            return -1;
         }
     }
 
@@ -346,7 +342,7 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
         StrCpy(RootSalt, "");
     }
 
-    volatile UINT8 *VP = (volatile UINT8 *)RootPass;
+    VOLATILE UINT8 *VP = (VOLATILE UINT8 *)RootPass;
     for (USIZE I = 0; I < sizeof(RootPass); I++) VP[I] = 0;
 
     /* 5. Build passwd, group, shadow. */
@@ -356,26 +352,21 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
 
     SnPrintf(Passwd, sizeof(Passwd),
         "root:x:0:0:root:/root:/bin/sh\n"
-        "guest:x:1000:1000:guest:/home/guest:/bin/sh\n"
         "nobody:x:65534:65534:nobody:/:/bin/sh\n");
 
     SnPrintf(Group, sizeof(Group),
         "root:x:0:\n"
-        "guest:x:1000:\n"
         "nogroup:x:65534:\n");
 
     if (RootPass[0]) {
         SnPrintf(Shadow, sizeof(Shadow),
-            "root:$sha256$%s$%s\n"
-            "guest:$sha256$!\n",        /* "!" = no login */
-            RootSalt, RootHash);
+            "root:$sha256$%s$%s\n", RootSalt, RootHash);
     } else {
         SnPrintf(Shadow, sizeof(Shadow),
-            "root:$sha256$!\n"
-            "guest:$sha256$!\n");
+            "root:$sha256$!\n");
     }
 
-    STATIC const CHAR SudoersDefault[] =
+    STATIC CONST CHAR SudoersDefault[] =
         "# 2kOS sudoers\n"
         "#\n"
         "# Format: <user> ALL = (root) [NOPASSWD:] <cmd>[, <cmd>...]\n"
@@ -387,8 +378,7 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
         "#   - root bypasses sudoers entirely (handled in code).\n"
         "#   - guest may run any command via sudo, but must prove it\n"
         "#     is guest with guest's password (Linux model).\n"
-        "#\n"
-        "guest ALL = (root) ALL\n";
+        "#\n";
 
     /* 6. Write files. */
     INT Rc;
@@ -431,7 +421,6 @@ STATIC INT UserSetupRoot(INT ArgC, const CHAR *ArgV[]) {
 
 out:
     VfsInodeUnref(RootHome);
-    VfsInodeUnref(GuestHome);
     VfsInodeUnref(HomeDir);
     VfsInodeUnref(EtcDir);
     return (Rc == SUCCESS) ? 0 : -1;
@@ -441,7 +430,7 @@ out:
  * add / del / passwd
  * ============================================================================ */
 
-STATIC INT UserAdd(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT UserAdd(INT ArgC, CONST CHAR *ArgV[]) {
     Task *Cur = GetCurrentTask();
     if (!Cur || Cur->Euid != 0) {
         StdErrPrintf("user add: permission denied (root only)\n");
@@ -452,11 +441,11 @@ STATIC INT UserAdd(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    const CHAR *Name = ArgV[2];
+    CONST CHAR *Name = ArgV[2];
     UINT32 Uid = (UINT32)AToI(ArgV[3]);
     UINT32 Gid = (UINT32)AToI(ArgV[4]);
-    const CHAR *Home  = (ArgC >= 6) ? ArgV[5] : "/";
-    const CHAR *Shell = (ArgC >= 7) ? ArgV[6] : "/bin/sh";
+    CONST CHAR *Home  = (ArgC >= 6) ? ArgV[5] : "/";
+    CONST CHAR *Shell = (ArgC >= 7) ? ArgV[6] : "/bin/sh";
 
     /* Check for duplicates. */
     if (UserFindByName(Name)) {
@@ -528,7 +517,7 @@ STATIC INT UserAdd(INT ArgC, const CHAR *ArgV[]) {
     return 0;
 }
 
-STATIC INT UserDel(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT UserDel(INT ArgC, CONST CHAR *ArgV[]) {
     Task *Cur = GetCurrentTask();
     if (!Cur || Cur->Euid != 0) {
         StdErrPrintf("user del: permission denied (root only)\n");
@@ -539,7 +528,7 @@ STATIC INT UserDel(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    const CHAR *Name = ArgV[2];
+    CONST CHAR *Name = ArgV[2];
     if (StrCmp(Name, "root") == 0) {
         StdErrPrintf("user del: refusing to delete root\n");
         return -1;
@@ -576,7 +565,7 @@ STATIC INT UserDel(INT ArgC, const CHAR *ArgV[]) {
     CHAR *Line = StrTokR(Buf, "\n", &Save);
     while (Line) {
         /* Match by name up to ':'. */
-        const CHAR *Colon = StrChr(Line, ':');
+        CONST CHAR *Colon = StrChr(Line, ':');
         USIZE NameLen = Colon ? (USIZE)(Colon - Line) : StrLen(Line);
         BOOL Match = (NameLen == StrLen(Name) &&
                       StrnCmp(Line, Name, NameLen) == 0);
@@ -621,15 +610,15 @@ STATIC INT UserDel(INT ArgC, const CHAR *ArgV[]) {
     return (Rc == SUCCESS) ? 0 : -1;
 }
 
-STATIC INT UserPasswd(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT UserPasswd(INT ArgC, CONST CHAR *ArgV[]) {
     Task *Cur = GetCurrentTask();
     if (!Cur) return -1;
 
-    const CHAR *Target = (ArgC >= 3) ? ArgV[2] : NULLPTR;
+    CONST CHAR *Target = (ArgC >= 3) ? ArgV[2] : NULLPTR;
 
     /* If no target — change own password. */
     if (!Target) {
-        const User *Self = UserFindByUid(Cur->Uid);
+        CONST User *Self = UserFindByUid(Cur->Uid);
         if (!Self) {
             StdErrPrintf("user passwd: current uid not in database\n");
             return -1;
@@ -637,7 +626,7 @@ STATIC INT UserPasswd(INT ArgC, const CHAR *ArgV[]) {
         Target = Self->Name;
     }
 
-    const User *U = UserFindByName(Target);
+    CONST User *U = UserFindByName(Target);
     if (!U) {
         StdErrPrintf("user passwd: no such user '%s'\n", Target);
         return -1;
@@ -652,12 +641,12 @@ STATIC INT UserPasswd(INT ArgC, const CHAR *ArgV[]) {
     if (!PromptLine("Repeat: ", P2, sizeof(P2), FALSE)) return -1;
 
     BOOL Match = (StrCmp(P1, P2) == 0);
-    volatile UINT8 *V = (volatile UINT8 *)P2;
+    VOLATILE UINT8 *V = (VOLATILE UINT8 *)P2;
     for (USIZE I = 0; I < sizeof(P2); I++) V[I] = 0;
 
     if (!Match) {
         StdErrPrintf("user passwd: passwords do not match\n");
-        V = (volatile UINT8 *)P1;
+        V = (VOLATILE UINT8 *)P1;
         for (USIZE I = 0; I < sizeof(P1); I++) V[I] = 0;
         return -1;
     }
@@ -668,7 +657,7 @@ STATIC INT UserPasswd(INT ArgC, const CHAR *ArgV[]) {
     CHAR Hash[USER_HASH_MAX];
     ComputePasswordHash(Salt, P1, Hash);
 
-    V = (volatile UINT8 *)P1;
+    V = (VOLATILE UINT8 *)P1;
     for (USIZE I = 0; I < sizeof(P1); I++) V[I] = 0;
 
     /* Rewrite /etc/shadow. */
@@ -692,12 +681,12 @@ STATIC INT UserPasswd(INT ArgC, const CHAR *ArgV[]) {
     CHAR *Save = NULLPTR;
     CHAR *Line = StrTokR(Buf, "\n", &Save);
     while (Line) {
-        const CHAR *Colon = StrChr(Line, ':');
+        CONST CHAR *Colon = StrChr(Line, ':');
         USIZE NameLen = Colon ? (USIZE)(Colon - Line) : StrLen(Line);
         BOOL Match2 = (NameLen == StrLen(Target) &&
                        StrnCmp(Line, Target, NameLen) == 0);
         CHAR NewLine[256];
-        const CHAR *Src = Line;
+        CONST CHAR *Src = Line;
         USIZE L;
         if (Match2) {
             L = (USIZE)SnPrintf(NewLine, sizeof(NewLine),
@@ -775,13 +764,13 @@ STATIC VOID UserHelp(VOID) {
  * Handler
  * ============================================================================ */
 
-INT CmdUserHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdUserHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         UserHelp();
         return 0;
     }
 
-    const CHAR *Sub = ArgV[1];
+    CONST CHAR *Sub = ArgV[1];
 
     if (StrCmp(Sub, "list") == 0 || StrCmp(Sub, "ls") == 0) {
         return UserList();

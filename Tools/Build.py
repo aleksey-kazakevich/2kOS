@@ -1,360 +1,720 @@
 #!/usr/bin/env python3
+"""
+2kOS Build System
+─────────────────
+• Auto-detects paths relative to this script (works anywhere — WSL, Linux, etc.)
+• Preserves cmdline / timeout / quiet from existing limine.conf
+• Pretty output with stages, timers and a summary banner
+"""
 
 import os
 import sys
-from pathlib import Path
-import subprocess
 import time
 import shutil
+import hashlib
 import re
+import tempfile
+import subprocess
+from pathlib import Path
 
-# -----------------------------------------------------------------------------
-# Цвета
-# -----------------------------------------------------------------------------
-C_GREEN = "\033[0;32m"
-C_YELLOW = "\033[1;33m"
-C_RED = "\033[0;31m"
-C_BLUE = "\033[0;34m"
-C_CYAN = "\033[0;36m"
-C_NC = "\033[0m"
+# ═══════════════════════════════════════════════════════════════
+# PATHS — auto-detected, no manual editing needed
+# ═══════════════════════════════════════════════════════════════
+SCRIPT_PATH  = Path(__file__).resolve()
+PROJECT_ROOT = SCRIPT_PATH.parent.parent            # Build.py lives in Tools/
+TOOLS_DIR    = PROJECT_ROOT / "Tools" / "Make"
+KERNEL_DIR   = PROJECT_ROOT / "Kernel"
+APPS_DIR     = PROJECT_ROOT / "Apps"
+BUILD_TMP    = Path(tempfile.gettempdir()) / "2kOS_build"
+ISO_OUT_DIR  = PROJECT_ROOT
 
-def log_status(msg): print(f"{C_GREEN}[+]{C_NC} {msg}")
-def log_warning(msg): print(f"{C_YELLOW}[!]{C_NC} {msg}")
-def log_error(msg): print(f"{C_RED}[ERROR]{C_NC} {msg}")
-def log_info(msg): print(f"{C_BLUE}[i]{C_NC} {msg}")
-def log_build(msg): print(f"{C_CYAN}[BUILD]{C_NC} {msg}")
-
-# -----------------------------------------------------------------------------
-# Пути (будут переопределены при настройке)
-# -----------------------------------------------------------------------------
-SCRIPT_PATH = Path(__file__).resolve()
-
-# Базовые пути (будут изменены при первом запуске)
-PROJECT_ROOT = "/mnt/c/Users/leha2012/Desktop/2kOS"
-TOOLS_DIR = "/mnt/c/Users/leha2012/Desktop/2kOS/Tools/Make"
-# Директория для сборки внутри WSL (НЕ на NTFS!)
-BUILD_TMP = Path("/tmp/2kOS_build")
-ISO_OUT_WIN = Path(PROJECT_ROOT)  # Куда копировать готовые ISO на Windows
-
-KERNEL_DIR = f"{PROJECT_ROOT}/Kernel"
-BIN_DIR = f"{KERNEL_DIR}/Bin"
+HASHES_TOOL  = PROJECT_ROOT / "Tools" / "GenKernelHashes.py"
+HASHES_C     = KERNEL_DIR / "Source" / "Security" / "KernelHashes.c"
+KERNEL_BIN   = KERNEL_DIR / "Bin" / "kernel"
+LIMINE_CONF  = TOOLS_DIR / "limine.conf"
 
 ISO_BIOS_NAME = "2kOS-B.iso"
 ISO_UEFI_NAME = "2kOS-U.iso"
 
-# -----------------------------------------------------------------------------
-# Конфигурация сборки
-# -----------------------------------------------------------------------------
-COMPONENTS = [("Kernel", KERNEL_DIR)]
-EXCLUDE_DIRS = [".git", ".svn", "__pycache__", "Build", "Bin", "Tools", "include"]
+# ═══════════════════════════════════════════════════════════════
+# COLORS & PRETTY PRINTING
+# ═══════════════════════════════════════════════════════════════
+C_GREEN  = "\033[0;32m"
+C_YELLOW = "\033[1;33m"
+C_RED    = "\033[0;31m"
+C_BLUE   = "\033[0;34m"
+C_CYAN   = "\033[0;36m"
+C_DIM    = "\033[2m"
+C_BOLD   = "\033[1m"
+C_NC     = "\033[0m"
+
+W = 62   # banner width
+
+def banner():
+    print()
+    print(f"{C_BOLD}{'═' * W}{C_NC}")
+    print(f"{C_BOLD}  2kOS Build System{C_NC}")
+    print(f"{C_BOLD}{'═' * W}{C_NC}")
+
+def section(title):
+    pad = W - len(title) - 2
+    left = pad // 2
+    right = pad - left
+    print()
+    print(f"{C_CYAN}╭{'─' * (W - 2)}╮{C_NC}")
+    print(f"{C_CYAN}│{C_NC}{' ' * left}{C_BOLD}{title}{C_NC}{' ' * right}{C_CYAN}│{C_NC}")
+    print(f"{C_CYAN}╰{'─' * (W - 2)}╯{C_NC}")
+
+def ok(msg):    print(f"  {C_GREEN}✓{C_NC} {msg}")
+def warn(msg):  print(f"  {C_YELLOW}!{C_NC} {msg}")
+def err(msg):   print(f"  {C_RED}✗{C_NC} {msg}")
+def info(msg):  print(f"  {C_BLUE}·{C_NC} {msg}")
+
+def summary(lines):
+    print()
+    print(f"{C_BOLD}{'═' * W}{C_NC}")
+    for line in lines:
+        print(f"{C_BOLD}  {line}{C_NC}")
+    print(f"{C_BOLD}{'═' * W}{C_NC}")
+    print()
+
+def fmt_duration(sec):
+    if sec < 1:    return f"{sec * 1000:.0f}ms"
+    if sec < 60:   return f"{sec:.1f}s"
+    m, s = divmod(int(sec), 60)
+    return f"{m}m{s:02d}s"
+
+def fmt_size(b):
+    if b < 1024:          return f"{b} B"
+    if b < 1024 * 1024:   return f"{b / 1024:.1f} KB"
+    return f"{b / 1024 / 1024:.2f} MB"
+
+# ═══════════════════════════════════════════════════════════════
+# PATH CHECKS
+# ═══════════════════════════════════════════════════════════════
+COMPONENTS   = [("Kernel", KERNEL_DIR)]
+EXCLUDE_DIRS = {".git", ".svn", "__pycache__", "Build", "Bin", "Tools", "include"}
+
+_SEC_RE = re.compile(
+    r'^\s*\[\s*\d+\]\s+'
+    r'(\S+)\s+'
+    r'(\S+)\s+'
+    r'([0-9a-fA-F]+)\s+'
+    r'([0-9a-fA-F]+)\s+'
+    r'([0-9a-fA-F]+)\s+'
+    r'(\S+)\s+'
+    r'(\S*)'
+)
 
 def check_paths():
     paths = [
         (PROJECT_ROOT, "Project root"),
-        (KERNEL_DIR, "Kernel directory"),
-        (TOOLS_DIR, "Tools/Make directory"),
+        (KERNEL_DIR,   "Kernel directory"),
+        (TOOLS_DIR,    "Tools/Make directory"),
+        (HASHES_TOOL,  "GenKernelHashes.py"),
     ]
-    ok = True
+    ok_flag = True
     for path, name in paths:
         p = Path(path)
         if not p.exists():
-            log_error(f"{name} does not exist: {p}")
-            ok = False
-    return ok
+            err(f"{name} does not exist: {p}")
+            ok_flag = False
+    return ok_flag
 
+# ═══════════════════════════════════════════════════════════════
+# MAKEFILE DISCOVERY & BUILD
+# ═══════════════════════════════════════════════════════════════
 def find_makefiles(root_dir):
     makefiles = []
     root = Path(root_dir).resolve()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
-        if "Makefile" in filenames:
-            makefiles.append(Path(dirpath) / "Makefile")
-        if "makefile" in filenames:
-            makefiles.append(Path(dirpath) / "makefile")
+        for name in ("Makefile", "makefile"):
+            if name in filenames:
+                makefiles.append(Path(dirpath) / name)
     return sorted(makefiles)
 
 def find_all_makefiles():
     all_makefiles = []
     for name, path in COMPONENTS:
         if not Path(path).exists():
-            log_warning(f"Component '{name}' not found: {path}")
+            warn(f"Component '{name}' not found: {path}")
             continue
-        makefiles = find_makefiles(path)
-        if makefiles:
-            all_makefiles.extend(makefiles)
+        all_makefiles.extend(find_makefiles(path))
     return all_makefiles
 
-def build_makefile(makefile_path, verbose=False):
+def build_makefile(makefile_path, verbose=False, force=False):
     build_dir = makefile_path.parent
-    rel_path = build_dir.relative_to(PROJECT_ROOT) if PROJECT_ROOT in str(build_dir) else build_dir
-    log_build(f"Building: {rel_path}")
+    try:
+        rel_path = build_dir.relative_to(PROJECT_ROOT)
+    except ValueError:
+        rel_path = build_dir
+    tag = f"{C_DIM}(forced){C_NC}" if force else ""
+    print(f"  {C_CYAN}→{C_NC} {rel_path} {tag}")
     os.chdir(build_dir)
     cmd = ["make", f"-j{os.cpu_count()}"]
-    if verbose:
-        cmd.append("V=1")
+    if force:    cmd.append("-B")
+    if verbose:  cmd.append("V=1")
     try:
-        start_time = time.time()
+        t0 = time.time()
         result = subprocess.run(cmd, capture_output=True, text=True)
-        duration = int(time.time() - start_time)
+        dur = time.time() - t0
         if result.returncode == 0:
-            log_status(f"  ✓ Build successful in {duration}s")
+            ok(f"{rel_path}  {C_DIM}({fmt_duration(dur)}){C_NC}")
             return True
-        else:
-            log_error(f"  ✗ Build failed in {duration}s")
-            if result.stderr:
-                print(result.stderr)
-            return False
+        err(f"{rel_path} failed  {C_DIM}({fmt_duration(dur)}){C_NC}")
+        if result.stderr:
+            for line in result.stderr.splitlines()[:10]:
+                print(f"      {C_DIM}{line}{C_NC}")
+        return False
     except Exception as e:
-        log_error(f"  ✗ Build exception: {e}")
+        err(f"{rel_path} exception: {e}")
         return False
 
-def prepare_iso_root_bios(iso_root):
-    """Подготавливает корневую директорию для BIOS ISO."""
-    if iso_root.exists():
-        shutil.rmtree(iso_root)
-    iso_root.mkdir(parents=True, exist_ok=True)
-
-    tools_dir = Path(TOOLS_DIR)
-    
-    # Проверяем наличие всех файлов
-    required_files = [
-        "limine-bios.sys",
-        "limine-bios-cd.bin",
-        "limine.conf"
-    ]
-
-    for f in required_files:
-        src = tools_dir / f
-        if not src.exists():
-            log_error(f"Required file not found: {f}")
-            log_error(f"Expected at: {src}")
-            return False
-        # Копируем с сохранением прав (важно!)
-        shutil.copy2(src, iso_root / f)
-        log_info(f"Copied {f} ({src.stat().st_size} bytes)")
-        
-    shutil.copy(tools_dir / "limine.conf", iso_root / "limine.conf")
-    shutil.copy(tools_dir / "USER.iso", iso_root / "USER.iso")
-
-    # Копируем ядро
-    kernel_src = Path(PROJECT_ROOT) / "Kernel" / "Bin" / "kernel"
-    if not kernel_src.exists():
-        kernel_src = Path(PROJECT_ROOT) / "Kernel" / "mkernel"
-    if not kernel_src.exists():
-        log_error(f"Kernel binary not found at: {kernel_src}")
+def build_all(verbose=False, force_dirs=None):
+    makefiles = find_all_makefiles()
+    if not makefiles:
+        err("No Makefiles found")
         return False
-    shutil.copy2(kernel_src, iso_root / "kernel")
-    
+    info(f"Makefiles: {len(makefiles)}")
+    makefiles.sort(key=lambda x: len(x.parent.parents))
+    force_dirs = force_dirs or set()
+    success = 0
+    failed = []
+    for mf in makefiles:
+        force = mf.parent in force_dirs
+        if build_makefile(mf, verbose, force):
+            success += 1
+        else:
+            failed.append(mf)
+    if failed:
+        warn(f"Failed: {len(failed)}/{len(makefiles)}")
+        for f in failed:
+            try:
+                rel = f.parent.relative_to(PROJECT_ROOT)
+            except ValueError:
+                rel = f.parent
+            warn(f"  {rel}")
+        return False
     return True
 
-def prepare_iso_root_uefi(iso_root):
-    """Подготавливает корневую директорию для UEFI ISO с использованием limine-uefi-cd.bin."""
+# ═══════════════════════════════════════════════════════════════
+# APPS
+# ═══════════════════════════════════════════════════════════════
+def find_app_dirs():
+    apps = []
+    if not APPS_DIR.exists():
+        return apps
+    for entry in sorted(APPS_DIR.iterdir()):
+        if entry.is_dir() and (entry / "Makefile").exists():
+            apps.append(entry)
+    return apps
+
+def build_apps():
+    app_dirs = find_app_dirs()
+    if not app_dirs:
+        info("No apps found in Apps/")
+        return []
+    info(f"Building {len(app_dirs)} app(s)...")
+    built_bins = []
+    for app_dir in app_dirs:
+        app_name = app_dir.name
+        os.chdir(app_dir)
+        cmd = ["make", f"-j{os.cpu_count()}"]
+        try:
+            t0 = time.time()
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            dur = time.time() - t0
+            if result.returncode != 0:
+                err(f"{app_name}  {C_DIM}({fmt_duration(dur)}){C_NC}")
+                if result.stderr:
+                    print(f"      {C_DIM}{result.stderr.splitlines()[0]}{C_NC}")
+                continue
+            bin_path = app_dir / app_name
+            if bin_path.exists() and bin_path.is_file():
+                built_bins.append((app_name, bin_path))
+                ok(f"{app_name:<14} {C_DIM}({fmt_duration(dur)}){C_NC}")
+            else:
+                warn(f"{app_name}: binary not found at {bin_path}")
+        except Exception as e:
+            err(f"{app_name}: {e}")
+    return built_bins
+
+# ═══════════════════════════════════════════════════════════════
+# LIMINE.CONF — preserves cmdline / timeout / quiet
+# ═══════════════════════════════════════════════════════════════
+def read_existing_limine_config():
+    """Read user settings from existing limine.conf (if any)."""
+    defaults = {"cmdline": "", "timeout": "0", "quiet": "yes"}
+    if not LIMINE_CONF.exists():
+        return defaults
+    try:
+        content = LIMINE_CONF.read_text()
+    except OSError:
+        return defaults
+    for line in content.splitlines():
+        s = line.strip()
+        if s.startswith("cmdline:"):
+            defaults["cmdline"] = s[len("cmdline:"):].strip()
+        elif s.startswith("timeout:"):
+            defaults["timeout"] = s[len("timeout:"):].strip()
+        elif s.startswith("quiet:"):
+            defaults["quiet"] = s[len("quiet:"):].strip()
+    return defaults
+
+def generate_limine_conf(built_apps):
+    """Generate limine.conf, preserving user's cmdline / timeout / quiet."""
+    cfg = read_existing_limine_config()
+    lines = [
+        f"timeout: {cfg['timeout']}",
+        f"quiet: {cfg['quiet']}",
+        "/2kOS",
+        "    protocol: limine",
+        "    path: boot():/kernel",
+        f"    cmdline: {cfg['cmdline']}",
+        "",
+    ]
+    for app_name, _ in built_apps:
+        lines.append(f"    module_path: boot():/apps/{app_name}")
+        lines.append(f"    module_string: {app_name}")
+    lines.append("")
+
+    LIMINE_CONF.parent.mkdir(parents=True, exist_ok=True)
+    LIMINE_CONF.write_text("\n".join(lines))
+    return cfg
+
+# ═══════════════════════════════════════════════════════════════
+# INTEGRITY — ELF helpers
+# ═══════════════════════════════════════════════════════════════
+def _read_symbols(elf_path):
+    try:
+        out = subprocess.check_output(["readelf", "-sW", str(elf_path)], text=True)
+    except subprocess.CalledProcessError as e:
+        err(f"readelf -sW failed: {e}")
+        return {}
+    syms = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 8:
+            continue
+        try:
+            value = int(parts[1], 16)
+            size  = int(parts[2], 0)
+        except ValueError:
+            continue
+        syms[parts[7]] = (value, size)
+    return syms
+
+def _read_sections(elf_path):
+    try:
+        out = subprocess.check_output(["readelf", "-SW", str(elf_path)], text=True)
+    except subprocess.CalledProcessError as e:
+        err(f"readelf -SW failed: {e}")
+        return {}
+    secs = {}
+    for line in out.splitlines():
+        m = _SEC_RE.match(line)
+        if not m:
+            continue
+        name = m.group(1)
+        addr = int(m.group(3), 16)
+        off  = int(m.group(4), 16)
+        size = int(m.group(5), 16)
+        secs[name] = (addr, off, size)
+    return secs
+
+def _read_segments(elf_path):
+    try:
+        out = subprocess.check_output(["readelf", "-lW", str(elf_path)], text=True)
+    except subprocess.CalledProcessError as e:
+        err(f"readelf -lW failed: {e}")
+        return []
+    segs = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("LOAD"):
+            continue
+        parts = line.split()
+        try:
+            off    = int(parts[1], 16)
+            vaddr  = int(parts[2], 16)
+            filesz = int(parts[4], 16)
+            memsz  = int(parts[5], 16)
+        except (ValueError, IndexError):
+            continue
+        segs.append((vaddr, off, filesz, memsz))
+    return segs
+
+def _read_vaddr(elf_path, vaddr, size):
+    segs = _read_segments(elf_path)
+    with open(elf_path, "rb") as f:
+        data = f.read()
+    end = vaddr + size
+    for (vaddr_seg, off_seg, filesz, memsz) in segs:
+        if vaddr >= vaddr_seg and end <= vaddr_seg + filesz:
+            delta = vaddr - vaddr_seg
+            return data[off_seg + delta: off_seg + delta + size]
+    raise RuntimeError(
+        f"vaddr 0x{vaddr:x}+0x{size:x} not covered by any PT_LOAD in {elf_path}"
+    )
+
+def _text_region_sha(elf_path):
+    syms = _read_symbols(elf_path)
+    if "KernelTextStart" not in syms or "KernelTextEnd" not in syms:
+        err(f"{elf_path}: KernelTextStart/End not found")
+        return None
+    start, _ = syms["KernelTextStart"]
+    end, _   = syms["KernelTextEnd"]
+    length = end - start
+    if length <= 0:
+        err(f"{elf_path}: KernelTextStart >= KernelTextEnd")
+        return None
+    h = hashlib.sha256()
+    off = 0
+    CH = 1 << 20
+    while off < length:
+        n = min(CH, length - off)
+        h.update(_read_vaddr(elf_path, start + off, n))
+        off += n
+    return h.hexdigest()
+
+def _hashdata_section_present(elf_path):
+    secs = _read_sections(elf_path)
+    if ".hashdata" not in secs:
+        return False, "section .hashdata not found"
+    if ".rodata" not in secs:
+        return False, "section .rodata not found"
+    rh_addr, _, rh_sz = secs[".rodata"]
+    hh_addr, _, hh_sz = secs[".hashdata"]
+    if hh_addr < rh_addr + rh_sz:
+        return False, (f".hashdata (0x{hh_addr:x}) overlaps .rodata "
+                       f"(0x{rh_addr:x}+0x{rh_sz:x})")
+    return True, "ok"
+
+# ═══════════════════════════════════════════════════════════════
+# INTEGRITY — two-pass build
+# ═══════════════════════════════════════════════════════════════
+def _write_hashes_stub():
+    HASHES_C.parent.mkdir(parents=True, exist_ok=True)
+    bin_sec = KERNEL_DIR / "Bin" / "Source" / "Security"
+    if bin_sec.exists():
+        for pat in ("KernelHashes.c.o", "KernelHashes.c.d"):
+            p = bin_sec / pat
+            if p.exists():
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+    HASHES_C.write_text(
+        "/* Build.py bootstrap stub. Overwritten by GenKernelHashes.py. */\n"
+        "#include <Types.h>\n"
+        "#include <Security/Integrity.h>\n"
+        "__attribute__((section(\".hashdata\"), used, aligned(4096)))\n"
+        "IntegrityRegion GKernelRegions[INTEGRITY_MAX_REGIONS];\n"
+        "__attribute__((section(\".hashdata\"), used))\n"
+        "UINT32 GKernelRegionCount = 0;\n"
+    )
+
+def _hashdata_size(elf_path):
+    secs = _read_sections(elf_path)
+    if ".hashdata" not in secs:
+        return None
+    return secs[".hashdata"][2]
+
+def run_integrity_pass():
+    _write_hashes_stub()
+    info("Integrity pass-1 (bootstrap)...")
+    if not build_all(verbose=False, force_dirs={KERNEL_DIR}):
+        err("pass-1 build failed")
+        return False
+    if not KERNEL_BIN.exists():
+        err(f"kernel binary not found: {KERNEL_BIN}")
+        return False
+
+    text_before = _text_region_sha(KERNEL_BIN)
+    if text_before is None:
+        err("cannot hash .text before gen")
+        return False
+    info(f".text sha256 (before): {text_before[:16]}...")
+
+    hashdata_before = _hashdata_size(KERNEL_BIN)
+    info(f".hashdata size (before): {hashdata_before} bytes")
+
+    info(f"Generating {HASHES_C.name}...")
+    HASHES_C.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        rc = subprocess.run(
+            [sys.executable, str(HASHES_TOOL), str(KERNEL_BIN), str(HASHES_C),
+             "--chunk-size", "4096",
+             "--max-regions", "256"],
+            capture_output=True, text=True,
+        )
+    except Exception as e:
+        err(f"cannot run {HASHES_TOOL}: {e}")
+        return False
+    if rc.returncode != 0:
+        err("GenKernelHashes.py failed:")
+        if rc.stdout:  print(rc.stdout)
+        if rc.stderr:  print(rc.stderr)
+        return False
+    ok(f"{HASHES_C.name} generated")
+
+    info("Integrity pass-2 (relink)...")
+    if not build_all(verbose=False, force_dirs={KERNEL_DIR}):
+        err("pass-2 build failed")
+        return False
+
+    text_after = _text_region_sha(KERNEL_BIN)
+    if text_after is None:
+        err("cannot hash .text after gen")
+        return False
+    info(f".text sha256 (after):  {text_after[:16]}...")
+
+    hashdata_after = _hashdata_size(KERNEL_BIN)
+    info(f".hashdata size (after):  {hashdata_after} bytes")
+
+    if hashdata_before != hashdata_after:
+        err(f".hashdata size changed: {hashdata_before} -> {hashdata_after}")
+        err("stub and generated KernelHashes.c have different array sizes")
+        err("check INTEGRITY_MAX_REGIONS in Integrity.h and --max-regions")
+        return False
+
+    if text_after != text_before:
+        print(f"  {C_YELLOW}{'─' * (W - 4)}{C_NC}")
+        warn(".text CHANGED between pass-1 and pass-2.")
+        warn("ksyschk WILL Fatal on first tick. Fix Link.ld /")
+        warn("KernelHashes.c before shipping this build.")
+        print(f"  {C_YELLOW}{'─' * (W - 4)}{C_NC}")
+        return False
+
+    ok_flag, why = _hashdata_section_present(KERNEL_BIN)
+    if not ok_flag:
+        warn(f"integrity sanity check: {why}")
+    else:
+        ok(".hashdata layout ok")
+
+    ok(".text stable, hashes valid")
+    return True
+
+# ═══════════════════════════════════════════════════════════════
+# ISO CREATION
+# ═══════════════════════════════════════════════════════════════
+def prepare_iso_root_bios(iso_root, built_apps):
     if iso_root.exists():
         shutil.rmtree(iso_root)
     iso_root.mkdir(parents=True, exist_ok=True)
 
-    tools_dir = Path(TOOLS_DIR)
-    
-    # 1. Кладем конфиг и ядро в корень ISO
-    shutil.copy(tools_dir / "limine.conf", iso_root / "limine.conf")
-    
-    shutil.copy(tools_dir / "USER.iso", iso_root / "USER.iso")
-    
-    kernel_src = Path(PROJECT_ROOT) / "Kernel" / "Bin" / "kernel"
-    if not kernel_src.exists():
-        kernel_src = Path(PROJECT_ROOT) / "Kernel" / "mkernel"
-    shutil.copy(kernel_src, iso_root / "kernel")
+    required_files = ["limine-bios.sys", "limine-bios-cd.bin", "limine.conf"]
+    for f in required_files:
+        src = TOOLS_DIR / f
+        if not src.exists():
+            err(f"Required file not found: {f}")
+            return False
+        shutil.copy2(src, iso_root / f)
 
-    # 2. Создаем структуру EFI/BOOT в корне ISO (для чтения файлов ОС после загрузки)
+    kernel_src = KERNEL_DIR / "Bin" / "kernel"
+    if not kernel_src.exists():
+        kernel_src = KERNEL_DIR / "mkernel"
+    if not kernel_src.exists():
+        err(f"Kernel binary not found at: {kernel_src}")
+        return False
+    shutil.copy2(kernel_src, iso_root / "kernel")
+
+    if built_apps:
+        apps_dir = iso_root / "apps"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        for app_name, app_path in built_apps:
+            shutil.copy2(app_path, apps_dir / app_name)
+    return True
+
+def prepare_iso_root_uefi(iso_root, built_apps):
+    if iso_root.exists():
+        shutil.rmtree(iso_root)
+    iso_root.mkdir(parents=True, exist_ok=True)
+
+    shutil.copy2(TOOLS_DIR / "limine.conf", iso_root / "limine.conf")
+
+    kernel_src = KERNEL_DIR / "Bin" / "kernel"
+    if not kernel_src.exists():
+        kernel_src = KERNEL_DIR / "mkernel"
+    shutil.copy2(kernel_src, iso_root / "kernel")
+
     efi_boot_dir = iso_root / "EFI" / "BOOT"
     efi_boot_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(tools_dir / "EFI" / "BOOT" / "BOOTX64.EFI", efi_boot_dir / "BOOTX64.EFI")
+    shutil.copy2(TOOLS_DIR / "EFI" / "BOOT" / "BOOTX64.EFI",
+                 efi_boot_dir / "BOOTX64.EFI")
 
-    # 3. КРИТИЧНО ДЛЯ XORRISO: копируем бинарный образ EFI дискеты от Limine
-    # Этот файл обязательно должен поставляться с Limine (находится в дистрибутиве)
-    uefi_cd_bin = tools_dir / "limine-uefi-cd.bin"
+    uefi_cd_bin = TOOLS_DIR / "limine-uefi-cd.bin"
     if not uefi_cd_bin.exists():
-        log_error("limine-uefi-cd.bin not found! Please place it in your tools directory.")
+        err("limine-uefi-cd.bin not found")
         return False
-        
     boot_dir = iso_root / "boot"
     boot_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(uefi_cd_bin, boot_dir / "limine-uefi-cd.bin")
+    shutil.copy2(uefi_cd_bin, boot_dir / "limine-uefi-cd.bin")
 
+    if built_apps:
+        apps_dir = iso_root / "apps"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        for app_name, app_path in built_apps:
+            shutil.copy2(app_path, apps_dir / app_name)
     return True
 
 def create_iso_bios(iso_root, iso_path):
-    """Создает BIOS ISO только через xorriso."""
-    log_status("Creating BIOS ISO with xorriso only...")
     try:
-        tools_dir = Path(TOOLS_DIR)
-        
-        # Правильная команда xorriso для создания гибридного ISO
         cmd = [
             "xorriso", "-as", "mkisofs",
-            "-b", "limine-bios-cd.bin",        # Загрузочный образ
-            "-no-emul-boot",                   # Без эмуляции
-            "-boot-load-size", "4",            # 4 сектора
-            "-boot-info-table",                # Таблица загрузки
-            "-R", "-r", "-J",                  # Rock Ridge + Joliet
-            "-V", "2KOS_BIOS",                 # Метка тома
-            str(iso_root),                     # Корень ISO
-            "-o", str(iso_path)                # Выходной файл
+            "-b", "limine-bios-cd.bin",
+            "-no-emul-boot",
+            "-boot-load-size", "4",
+            "-boot-info-table",
+            "-R", "-r", "-J",
+            "-V", "2KOS_BIOS",
+            str(iso_root),
+            "-o", str(iso_path),
         ]
-        
         result = subprocess.run(cmd, capture_output=True, text=True)
-        
         if result.returncode != 0:
-            log_error(f"xorriso failed: {result.stderr}")
+            err(f"xorriso failed: {result.stderr}")
             return False
-            
-        subprocess.run([
-            Path(TOOLS_DIR) / "../limine", "bios-install", "--force", str(iso_path)
-        ], check=True)
-            
-        log_status(f"BIOS ISO created: {iso_path}")
-        
-        # Проверяем размер
-        size = iso_path.stat().st_size / 1024 / 1024
-        log_info(f"ISO size: {size:.2f} MB")
-        
+        subprocess.run(
+            [str(PROJECT_ROOT / "Tools" / "limine"),
+             "bios-install", "--force", str(iso_path)],
+            check=True, capture_output=True,
+        )
         return True
-        
     except Exception as e:
-        log_error(f"Failed: {e}")
+        err(f"Failed: {e}")
         return False
 
 def create_iso_uefi(iso_root, iso_path):
-    """Создаёт чисто UEFI ISO (без BIOS/MBR)."""
-    log_status("Creating UEFI ISO...")
     try:
-        # Для чисто UEFI используем правильный синтаксис mkisofs
         result = subprocess.run([
             "xorriso", "-as", "mkisofs",
-            "-R", "-r", "-J",                    # Расширения файловой системы
-            "--efi-boot", "boot/limine-uefi-cd.bin",  # EFI образ
-            "-efi-boot-part",                    # Создать ESP раздел
-            "--efi-boot-image",                  # Образ как FAT
-            "-no-emul-boot",                     # Без эмуляции
-            "-V", "2KOS_UEFI",                   # Метка тома
-            str(iso_root),                       # Корень ISO
-            "-o", str(iso_path)                  # Выходной файл
+            "-R", "-r", "-J",
+            "--efi-boot", "boot/limine-uefi-cd.bin",
+            "-efi-boot-part",
+            "--efi-boot-image",
+            "-no-emul-boot",
+            "-V", "2KOS_UEFI",
+            str(iso_root),
+            "-o", str(iso_path),
         ], capture_output=True, text=True)
-
         if result.returncode != 0:
-            log_error(f"xorriso failed: {result.stderr}")
+            err(f"xorriso failed: {result.stderr}")
             return False
-
-        log_status(f"UEFI ISO created: {iso_path}")
         return True
     except Exception as e:
-        log_error(f"Failed to create UEFI ISO: {e}")
+        err(f"Failed to create UEFI ISO: {e}")
         return False
 
-def copy_iso_to_windows(src_iso, dst_dir):
-    """Копирует готовый ISO из WSL во временную папку, затем на Windows."""
-    dst_iso = dst_dir / src_iso.name
-    log_info(f"Copying ISO to Windows: {dst_iso}")
-    shutil.copy2(src_iso, dst_iso)
-    log_status(f"ISO ready: {dst_iso}")
-
-def build_all(verbose=False):
-    log_status("Starting build process...")
-    start_time = time.time()
-
-    makefiles = find_all_makefiles()
-    if not makefiles:
-        log_error("No Makefiles found!")
-        return False
-
-    log_info(f"Total Makefiles found: {len(makefiles)}")
-    print()
-
-    makefiles.sort(key=lambda x: len(x.parent.parents))
-
-    success_count = 0
-    failed = []
-
-    for makefile in makefiles:
-        if build_makefile(makefile, verbose):
-            success_count += 1
-        else:
-            failed.append(makefile)
-
-    duration = int(time.time() - start_time)
-    print()
-    log_status(f"Build finished in {duration}s")
-    log_info(f"Successful: {success_count}/{len(makefiles)}")
-
-    if failed:
-        log_warning(f"  Failed: {len(failed)}")
-        for f in failed:
-            rel_path = f.parent.relative_to(PROJECT_ROOT) if PROJECT_ROOT in str(f.parent) else f.parent
-            log_warning(f"    - {rel_path}")
-        return False
-
-    return True
-
-
+# ═══════════════════════════════════════════════════════════════
+# ENTRY POINT
+# ═══════════════════════════════════════════════════════════════
 def run_build():
-    """Основная точка входа: сборка ядра + два ISO (BIOS и UEFI) + копирование на Windows."""
-    log_status("=== 2kOS Build System (Split ISO) ===")
-    log_info(f"Project root: {PROJECT_ROOT}")
-    log_info(f"Tools dir:    {TOOLS_DIR}")
-    print()
+    total_start = time.time()
+    banner()
 
-    # 1. Проверка путей
+    # ── CONFIG ───────────────────────────────────────────────
+    section("CONFIG")
+    info(f"Project root : {PROJECT_ROOT}")
+    info(f"Tools dir    : {TOOLS_DIR}")
+    info(f"Apps dir     : {APPS_DIR}")
+    info(f"Build tmp    : {BUILD_TMP}")
+    info(f"ISO output   : {ISO_OUT_DIR}")
+
     if not check_paths():
-        log_error("Path check failed.")
+        err("Path check failed")
         sys.exit(1)
+    ok("All paths valid")
 
-    # 2. Сборка ядра (и всех компонентов)
-    if not build_all(verbose=False):
-        log_error("Build failed — ISO will not be created.")
-        sys.exit(1)
+    # ── APPS ─────────────────────────────────────────────────
+    section("APPS")
+    apps_start = time.time()
+    built_apps = build_apps()
+    apps_dur = time.time() - apps_start
+    if built_apps:
+        ok(f"Built {len(built_apps)} app(s) in {fmt_duration(apps_dur)}")
+    else:
+        warn("No apps built")
 
-    print()
-    log_status("Build successful. Creating ISO images...")
+    # ── LIMINE ───────────────────────────────────────────────
+    section("LIMINE")
+    cfg = generate_limine_conf(built_apps)
+    if cfg["cmdline"]:
+        print(f"  {C_BLUE}·{C_NC} cmdline : {C_DIM}{cfg['cmdline']}{C_NC}  "
+              f"{C_GREEN}(preserved){C_NC}")
+    else:
+        info("cmdline : (empty)")
+    info(f"timeout : {cfg['timeout']}")
+    info(f"quiet   : {cfg['quiet']}")
+    info(f"modules : {len(built_apps)}")
 
-    # Временная папка для сборки ISO внутри WSL (не на NTFS)
-    BUILD_TMP.mkdir(parents=True, exist_ok=True)
+    # ── KERNEL ───────────────────────────────────────────────
+    section("KERNEL")
+    kernel_start = time.time()
+    skip_integrity = "--skip-integrity" in sys.argv
+    if skip_integrity:
+        warn("--skip-integrity: building without hash regeneration")
+        if not build_all(verbose=False):
+            err("Build failed")
+            sys.exit(1)
+    else:
+        if not run_integrity_pass():
+            err("Build failed")
+            sys.exit(1)
+    kernel_dur = time.time() - kernel_start
+    ok(f"Kernel built in {fmt_duration(kernel_dur)}")
 
-    # --- BIOS ISO (для Rufus + BIOS/CSM) ---
-    iso_root_bios = BUILD_TMP / "iso_bios_root"
-    iso_path_bios = BUILD_TMP / ISO_BIOS_NAME
+    # ── ISO ──────────────────────────────────────────────────
+    section("ISO")
+    try:
+        BUILD_TMP.mkdir(parents=True, exist_ok=True)
 
-    if not prepare_iso_root_bios(iso_root_bios):
-        log_error("Failed to prepare BIOS ISO root.")
-        sys.exit(1)
+        # BIOS
+        iso_root_bios = BUILD_TMP / "iso_bios_root"
+        iso_path_bios = BUILD_TMP / ISO_BIOS_NAME
+        if not prepare_iso_root_bios(iso_root_bios, built_apps):
+            err("Failed to prepare BIOS ISO root")
+            sys.exit(1)
+        if not create_iso_bios(iso_root_bios, iso_path_bios):
+            err("Failed to create BIOS ISO")
+            sys.exit(1)
+        bios_size = iso_path_bios.stat().st_size
+        dst_bios = ISO_OUT_DIR / ISO_BIOS_NAME
+        shutil.copy2(iso_path_bios, dst_bios)
+        ok(f"{ISO_BIOS_NAME:<12} {fmt_size(bios_size):>10}  →  {dst_bios}")
 
-    if not create_iso_bios(iso_root_bios, iso_path_bios):
-        log_error("Failed to create BIOS ISO.")
-        sys.exit(1)
+        # UEFI
+        iso_root_uefi = BUILD_TMP / "iso_uefi_root"
+        iso_path_uefi = BUILD_TMP / ISO_UEFI_NAME
+        if not prepare_iso_root_uefi(iso_root_uefi, built_apps):
+            err("Failed to prepare UEFI ISO root")
+            sys.exit(1)
+        if not create_iso_uefi(iso_root_uefi, iso_path_uefi):
+            err("Failed to create UEFI ISO")
+            sys.exit(1)
+        uefi_size = iso_path_uefi.stat().st_size
+        dst_uefi = ISO_OUT_DIR / ISO_UEFI_NAME
+        shutil.copy2(iso_path_uefi, dst_uefi)
+        ok(f"{ISO_UEFI_NAME:<12} {fmt_size(uefi_size):>10}  →  {dst_uefi}")
+    finally:
+        if BUILD_TMP.exists():
+            shutil.rmtree(BUILD_TMP, ignore_errors=True)
 
-    copy_iso_to_windows(iso_path_bios, ISO_OUT_WIN)
-
-    # --- UEFI ISO (для VirtualBox, QEMU, UEFI флешек) ---
-    iso_root_uefi = BUILD_TMP / "iso_uefi_root"
-    iso_path_uefi = BUILD_TMP / ISO_UEFI_NAME
-
-    if not prepare_iso_root_uefi(iso_root_uefi):
-        log_error("Failed to prepare UEFI ISO root.")
-        sys.exit(1)
-
-    if not create_iso_uefi(iso_root_uefi, iso_path_uefi):
-        log_error("Failed to create UEFI ISO.")
-        sys.exit(1)
-
-    copy_iso_to_windows(iso_path_uefi, ISO_OUT_WIN)
-
-    # Очистка временных папок (можно закомментировать, если хочешь смотреть содержимое)
-    shutil.rmtree(BUILD_TMP)
-
-    print()
-    log_status("All done!")
-    log_info(f"BIOS ISO:  {ISO_OUT_WIN / ISO_BIOS_NAME}")
-    log_info(f"UEFI ISO:  {ISO_OUT_WIN / ISO_UEFI_NAME}")
+    # ── SUMMARY ──────────────────────────────────────────────
+    total_dur = time.time() - total_start
+    summary([
+        "BUILD SUCCESSFUL",
+        f"Total time : {fmt_duration(total_dur)}",
+        f"BIOS ISO   : {ISO_OUT_DIR / ISO_BIOS_NAME}",
+        f"UEFI ISO   : {ISO_OUT_DIR / ISO_UEFI_NAME}",
+        f"Apps       : {len(built_apps)} binary(ies)",
+    ])
 
 
 if __name__ == "__main__":
-    run_build()
+    try:
+        run_build()
+    except KeyboardInterrupt:
+        print(f"\n{C_YELLOW}Build interrupted by user{C_NC}")
+        sys.exit(130)

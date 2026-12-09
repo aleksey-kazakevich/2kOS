@@ -1,23 +1,13 @@
-#pragma once
-
-#include "AcpiTables.h"
+#include <Drivers/Acpi/AcpiTables.h>
 #include <SysDevice.h>
 #include <Types.h>
 
-// ============================================================================
-// Processor Info
-// ============================================================================
-
 typedef struct {
-    UINT32 AcpiProcessorUid;
-    UINT32 ApicId;
-    BOOL Enabled;
-    BOOL X2Apic;
+    UINT32        AcpiProcessorUid;
+    UINT32        ApicId;
+    BOOL          Enabled;
+    BOOL          X2Apic;
 } AcpiProcessor;
-
-// ============================================================================
-// IO APIC Info
-// ============================================================================
 
 typedef struct {
     UINT32 Address;
@@ -27,10 +17,6 @@ typedef struct {
     UINT32 MaxRedir;
 } AcpiIoApic;
 
-// ============================================================================
-// Interrupt Override Info
-// ============================================================================
-
 typedef struct {
     UINT8  Bus;
     UINT8  Source;
@@ -38,36 +24,27 @@ typedef struct {
     UINT16 Flags;
 } AcpiIntOverride;
 
-// ============================================================================
-// APIC Info (parsed from MADT)
-// ============================================================================
-
 typedef struct {
     UINT32 LocalApicAddress;
-    BOOL UsesX2Apic;
-    
-    // Processors
+    BOOL   UsesX2Apic;
+
     UINT32 ProcessorCount;
     AcpiProcessor Processors[64];
-    
-    // IO APIC
+
     UINT32 IoApicCount;
     AcpiIoApic IoApics[16];
-    
-    // Interrupt Overrides
+
     UINT32 IntOverrideCount;
     AcpiIntOverride IntOverrides[16];
 } AcpiApicInfo;
 
-// ============================================================================
-// Main ACPI Structure
-// ============================================================================
-
 typedef struct {
-    // Tables
+    /* Root tables. */
     RSDPV2  *Rsdp;
     RSDT    *Rsdt;
     XSDT    *Xsdt;
+
+    /* Typed pointers for the tables the kernel uses directly. */
     FADT    *Fadt;
     MADT    *Madt;
     HPET    *Hpet;
@@ -75,49 +52,73 @@ typedef struct {
     SDTHeader *Dsdt;
     SDTHeader *Ssdts[16];
     INT SsdtCount;
-    
-    // State
+
+    /* Every table discovered via XSDT/RSDT. */
+    AcpiTableRegistry Registry;
+
+    /* Parsed I/O virtualization description (DMAR or IVRS). */
+    AcpiIommuInfo Iommu;
+
+    /* State. */
     BOOL     UseXsdt;
     UINT32   ApicBusFreq;
-    
-    // Parsed data
     AcpiApicInfo Apic;
 } Acpi;
 
-// ============================================================================
-// Public API
-// ============================================================================
+/* ============================================================================
+ * Public API
+ * ========================================================================== */
 
-// Initialization
-INT AcpiInit(UINT64 RsdpAddr);
-INT InitAcpiAndApic(VOID);
+INT  AcpiInit(UINT64 RsdpAddr);
+INT  InitAcpiAndApic(VOID);
 
-// Getting the global structure
 Acpi *AcpiGet(VOID);
 
-// Search tables
-SDTHeader* AcpiFindTable(const CHAR *Signature);
-SDTHeader* AcpiFindTableWithIndex(const CHAR *Signature, INT Index);
+/*
+ * Find a table by 4-char signature. Returns the first match that
+ * passes checksum, or NULLPTR. Signature must be exactly 4 bytes
+ * (not NUL-terminated). Example: AcpiFindTable(ACPI_SIG_DMAR).
+ *
+ * Lookup order: registry first, then raw XSDT/RSDT walk. This means
+ * tables beyond ACPI_TABLE_MAX are still reachable.
+ */
+SDTHeader *AcpiFindTable(CONST CHAR *Signature);
+SDTHeader *AcpiFindTableWithIndex(CONST CHAR *Signature, INT Index);
 
-// Checksum verification
+/*
+ * Enumerate the registry (in XSDT/RSDT order, duplicates removed).
+ * AcpiGetTableCount() may be less than ACPI_TABLE_MAX.
+ */
+UINT32 AcpiGetTableCount(VOID);
+SDTHeader *AcpiGetTable(UINT32 Index);
+
+/* Human-readable signature of a table, in a static buffer. */
+CONST CHAR *AcpiTableSignature(SDTHeader *Table);
+
 UINT8 AcpiChecksum(VOID *Table, UINT32 Length);
 
-// Access to parsed data
-AcpiApicInfo* AcpiGetApicInfo(VOID);
+/* APIC helpers. */
+AcpiApicInfo *AcpiGetApicInfo(VOID);
 UINT32 AcpiGetLocalApicAddr(VOID);
 UINT32 AcpiGetProcessorCount(VOID);
-const AcpiProcessor* AcpiGetProcessor(UINT32 Index);
+CONST AcpiProcessor *AcpiGetProcessor(UINT32 Index);
 UINT32 AcpiGetIoApicCount(VOID);
-const AcpiIoApic* AcpiGetIoApic(UINT32 Index);
+CONST AcpiIoApic *AcpiGetIoApic(UINT32 Index);
 UINT32 AcpiGetOverrideCount(VOID);
-const AcpiIntOverride* AcpiGetOverride(UINT32 Index);
+CONST AcpiIntOverride *AcpiGetOverride(UINT32 Index);
 INT AcpiGetOverrideForSource(UINT8 Source, AcpiIntOverride *Out);
 
-// Power management (minimal, kernel only)
+/* I/O virtualization (DMAR / IVRS). */
+CONST AcpiIommuInfo *AcpiGetIommu(VOID);
+
+/* Power management. */
 VOID AcpiReboot(VOID);
 VOID AcpiShutdown(VOID);
-// Sleep states: 1..4. Returns TRUE if sleep is initiated.
 BOOL AcpiSleep(UINT8 SleepState);
 
+/* SysDevice. */
 SysDevice *AcpiGetSysDevice(VOID);
 SysDevice *AcpiRegisterSysDevices(VOID);
+
+/* Diagnostics: dump every table in the registry to stdout. */
+VOID AcpiDumpTables(VOID);

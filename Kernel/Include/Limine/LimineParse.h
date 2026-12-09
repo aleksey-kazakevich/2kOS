@@ -36,20 +36,20 @@ struct limine_memmap_entry **LimineGetMemoryMapEntries(VOID);
 struct limine_memmap_entry *LimineFindUsableMemory(UINT64 Size);
 struct limine_memmap_entry *LimineFindMemoryByType(UINT64 Type);
 BOOL LimineMemoryMapAvailable(VOID);
-const CHAR *LimineMemoryTypeToString(UINT64 Type);
+CONST CHAR *LimineMemoryTypeToString(UINT64 Type);
 UINT64 LimineGetTotalMemory(VOID);
 
 BOOL IsUefi(VOID);
 UINT64 LimineGetRsdp(VOID);
 
-const CHAR* LimineGetCmdLine(VOID);
+CONST CHAR* LimineGetCmdLine(VOID);
 BOOL LimineCmdLineAvailable(VOID);
 
 BOOL LimineModulesAvailable(VOID);
 UINT64 LimineGetModuleCount(VOID);
 struct limine_file *LimineGetModule(UINT64 Index);
-struct limine_file *LimineFindModuleByPath(const CHAR *Substring);
-struct limine_file *LimineFindModuleByString(const CHAR *String);
+struct limine_file *LimineFindModuleByPath(CONST CHAR *Substring);
+struct limine_file *LimineFindModuleByString(CONST CHAR *String);
 
 BOOL LimineMpAvailable(VOID);
 UINT64 LimineMpCpuCount(VOID);

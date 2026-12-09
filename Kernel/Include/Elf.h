@@ -74,12 +74,12 @@ typedef struct {
 // - OutPageTable: new address space (PML4)
 // - OutEntry:    entry point
 // - OutStackTop:  top of the user stack (RSP)
-INT ElfLoad(const VOID *Image, USIZE ImageSize,
+INT ElfLoad(CONST VOID *Image, USIZE ImageSize,
             UINT64 **OutPageTable,
             UINT64 *OutEntry,
             UINT64 *OutStackTop,
 	    UINT64 *OutHeapStart,
-            INT ArgC, const CHAR *ArgV[]);
+            INT ArgC, CONST CHAR *ArgV[]);
 
 // Download ELF from a VFS file
 INT ElfLoadFromFile(VfsFile *File,
@@ -87,17 +87,27 @@ INT ElfLoadFromFile(VfsFile *File,
                     UINT64 *OutEntry,
                     UINT64 *OutStackTop,
 		    UINT64 *OutHeapStart,
-                    INT ArgC, const CHAR *ArgV[]);
+                    INT ArgC, CONST CHAR *ArgV[]);
 
 // Create a user task from an ELF image
-INT UserTaskCreateFromElf(const VOID *Image, USIZE ImageSize,
-                          const CHAR *Name,
-                          INT ArgC, const CHAR *ArgV[]);
+INT UserTaskCreateFromElf(CONST VOID *Image, USIZE ImageSize,
+                          CONST CHAR *Name,
+                          INT ArgC, CONST CHAR *ArgV[]);
 
 // Create a user task from an ELF file
-INT UserTaskCreateFromElfFile(const CHAR *Path,
-                              const CHAR *Name,
-                              INT ArgC, const CHAR *ArgV[]);
+INT UserTaskCreateFromElfFile(CONST CHAR *Path,
+                              CONST CHAR *Name,
+                              INT ArgC, CONST CHAR *ArgV[]);
 
 // Checking whether the buffer is valid ELF64
-BOOL ElfIsValid(const VOID *Image, USIZE ImageSize);
+BOOL ElfIsValid(CONST VOID *Image, USIZE ImageSize);
+
+/* Load ELF from a Limine module (already in memory).
+ * ModuleName: exact string from limine.conf module_string
+ * Returns SUCCESS or error code. */
+INT ElfLoadFromModule(CONST CHAR *ModuleName,
+                      UINT64 **OutPageTable,
+                      UINT64 *OutEntry,
+                      UINT64 *OutStackTop,
+                      UINT64 *OutHeapStart,
+                      INT ArgC, CONST CHAR *ArgV[]);

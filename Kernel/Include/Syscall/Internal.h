@@ -1,0 +1,408 @@
+#pragma once
+
+#include <Mem/PhysAlloc.h>
+#include <Linux/Fcntl.h>
+#include <Mem/Paging.h>
+#include <Lib/String.h>
+#include <Scheduler.h>
+#include <Fs/Vfs.h>
+#include <Return.h>
+#include <Types.h>
+#include <Errno.h>
+
+/* ============================================================================
+ * Shared constants
+ * ========================================================================== */
+
+#define PROT_NONE   0x0
+#define PROT_READ   0x1
+#define PROT_WRITE  0x2
+#define PROT_EXEC   0x4
+
+#define MAP_SHARED      0x01
+#define MAP_PRIVATE     0x02
+#define MAP_FIXED       0x10
+#define MAP_ANONYMOUS   0x20
+#define MAP_ANON        MAP_ANONYMOUS
+
+#define USER_MMAP_START   0x0000000010000000ULL
+#define USER_MMAP_MAX     0x00007F000000000000ULL
+
+#define LINUX_RB_AUTOBOOT      0x01234567
+#define LINUX_RB_HALT_SYSTEM   0xCdef0123
+#define LINUX_RB_POWER_OFF     0x4321fedc
+#define LINUX_RB_KEXEC         0x45584543
+#define LINUX_RB_SW_SUSPEND    0xd000fce2
+
+#define MNT_FORCE       0x00000001
+#define MNT_DETACH      0x00000002
+#define MNT_EXPIRE      0x00000004
+#define UMOUNT_NOFOLLOW 0x00000008
+#define UMOUNT_FLAGS_MASK (MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW)
+
+#define MAP_FAILED   ((UINT64)-1)
+
+#define WNOHANG 1
+
+
+/* ============================================================================
+ * Linux-compatible system call numbers (x86_64).
+ *
+ * Only the base ABI subset is implemented. Numbers match
+ * arch/x86/entry/syscalls/syscall_64.tbl so that unmodified
+ * Linux binaries (musl, glibc, busybox) can call into the kernel.
+ * ========================================================================== */
+
+#define SYS_READ           0    /* read(fd, buf, count)         */
+#define SYS_WRITE          1    /* write(fd, buf, count)        */
+#define SYS_OPEN           2    /* open(path, flags, mode)      */
+#define SYS_CLOSE          3    /* close(fd)                    */
+#define SYS_STAT           4    /* stat(path, statbuf)          */
+#define SYS_FSTAT          5    /* fstat(fd, statbuf)           */
+#define SYS_LSEEK          8    /* lseek(fd, offset, whence)    */
+#define SYS_MMAP           9    /* mmap(addr, len, prot, flags, fd, off) */
+#define SYS_MUNMAP        11    /* munmap(addr, len)            */
+#define SYS_BRK           12    /* brk(addr)                    */
+#define SYS_GETPID        39    /* getpid()                     */
+#define SYS_CLONE         56   
+#define SYS_FORK          57
+#define SYS_EXECVE        59
+#define SYS_EXIT          60    /* exit(code)                   */
+#define SYS_WAIT4         61
+#define SYS_GETCWD        79    /* getcwd(buf, size)            */
+#define SYS_CHDIR         80    /* chdir(path)                  */
+#define SYS_FCHDIR        81    /* fchdir(fd)                   */
+#define SYS_MKDIR         83    /* mkdir(path, mode)            */
+#define SYS_RMDIR         84    /* rmdir(path)                  */
+#define SYS_UNLINK        87    /* unlink(path)                 */
+#define SYS_GETUID       102    /* getuid()                     */
+#define SYS_GETGID       104    /* getgid()                     */
+#define SYS_SETUID       105    /* setuid(uid)                  */
+#define SYS_SETGID       106    /* setgid(gid)                  */
+#define SYS_GETEUID      107    /* geteuid()                    */
+#define SYS_GETEGID      108    /* getegid()                    */
+#define SYS_SETPGID      109    /* setpgid(pid, pgid)           */
+#define SYS_GETPPID      110    /* getppid()                    */
+#define SYS_GETGROUPS    115    /* getgroups(size, list)        */
+#define SYS_SETGROUPS    116    /* setgroups(size, list)        */
+#define SYS_ARCH_PRCTL   158
+#define SYS_UMOUNT2      166    /* umount2(target, flags)       */
+#define SYS_REBOOT       169    /* reboot(magic1, magic2, cmd, arg) */
+#define SYS_FUTEX        202
+#define SYS_GETDENTS64   217    /* getdents64(fd, dirp, count)  */
+#define SYS_SET_TID_ADDR 218
+#define SYS_EXIT_GROUP   231
+#define SYS_OPENAT       257    /* openat(dirfd, path, flags, mode) */
+#define SYS_MKDIRAT      258    /* mkdirat(dirfd, path, mode)   */
+#define SYS_NEWFSTATAT   262    /* newfstatat(dirfd, path, buf, flags) */
+#define SYS_UNLINKAT     263    /* unlinkat(dirfd, path, flags) */
+
+/* ============================================================================
+ * 2KOS-specific extensions.
+ *
+ * Range 1100+ is used to avoid any collision with Linux and the x32 ABI.
+ * These are NOT Linux-compatible and must not be called by Linux binaries.
+ * ========================================================================== */
+
+#define SYS_2KOS_KOBJ_OPEN     1100
+#define SYS_2KOS_KOBJ_CLOSE    1101
+#define SYS_2KOS_KOBJ_READ     1102
+#define SYS_2KOS_KOBJ_WRITE    1103
+#define SYS_2KOS_STDOUT_WRITE  1110
+#define SYS_2KOS_STDERR_WRITE  1111
+#define SYS_2KOS_STDWARN_WRITE 1112
+#define SYS_2KOS_STDIN_READ    1113
+#define SYS_2KOS_GETTICKS      1120
+#define SYS_2KOS_SMPCOUNT      1123
+#define SYS_2KOS_SMPINFO       1124
+#define SYS_2KOS_GETPWUID      1130
+#define SYS_2KOS_GETPWNAM      1131
+#define SYS_2KOS_CHECKPASS     1132
+#define SYS_2KOS_GETCURRENTUID 1133
+#define SYS_2KOS_GETCURRENTGID 1134
+#define SYS_2KOS_SETCURRENTUID 1135
+#define SYS_2KOS_SETCURRENTGID 1136
+
+#define SYSCALL_MAX            2048
+
+
+/* ============================================================================
+ * struct linux_dirent64 — Linux layout.
+ * ========================================================================== */
+
+typedef struct {
+    UINT64 d_ino;
+    INT64  d_off;
+    UINT16 d_reclen;
+    UINT8  d_type;
+    CHAR   d_name[];
+} ATTRIBUTE(packed) LinuxDirent64;
+
+/* ============================================================================
+ * struct stat — Linux x86_64 layout. 144 bytes.
+ * ========================================================================== */
+
+typedef struct {
+    UINT64 st_dev;
+    UINT64 st_ino;
+    UINT64 st_nlink;
+    UINT32 st_mode;
+    UINT32 st_uid;
+    UINT32 st_gid;
+    UINT32 __pad0;
+    UINT64 st_rdev;
+    INT64  st_size;
+    INT64  st_blksize;
+    INT64  st_blocks;
+    INT64  st_atime;
+    INT64  st_atime_nsec;
+    INT64  st_mtime;
+    INT64  st_mtime_nsec;
+    INT64  st_ctime;
+    INT64  st_ctime_nsec;
+    INT64  __unused[3];
+} ATTRIBUTE(packed) LinuxStat64;
+
+typedef UINT64 (*SyscallFunction)(UINT64 Arg1, UINT64 Arg2, UINT64 Arg3,
+                                  UINT64 Arg4, UINT64 Arg5, UINT64 Arg6);
+
+_Static_assert(sizeof(LinuxStat64) == 144,
+               "LinuxStat64 must be exactly 144 bytes (Linux x86_64 ABI)");
+_Static_assert(sizeof(LinuxDirent64) == 19,
+               "LinuxDirent64 header must be 19 bytes (d_name is flexible)");
+
+/* ============================================================================
+ * Shared helpers
+ * ========================================================================== */
+
+/* User address lives below the kernel half and above the code base. */
+STATIC INLINE BOOL IsUserPointer(VOID *Ptr) {
+    UINT64 Addr = (UINT64)Ptr;
+    return (Addr >= USER_CODE_VADDR && Addr < 0x00007FFFFFFFFFFFULL);
+}
+
+/* Convert user ptr to kernel. Returns 0 on success, negative errno on failure. */
+STATIC INLINE INT SyscallCopyFromUser(VOID *Dest, CONST VOID *Src, USIZE Size) {
+    Task *Current = GetCurrentTask();
+    if (!Current || !Current->PageTable) return -EINVAL;
+    if (!Dest || !Src || Size == 0)      return -EINVAL;
+
+    INT Rc = PagingCopyFromUser(Current->PageTable, Dest, (UINT64)Src, Size);
+    switch (Rc) {
+    case SUCCESS:           return 0;
+    case NO_OBJECT:         return -EFAULT;
+    case PERMISSION_DENIED: return -EFAULT;
+    case INCORRECT_VALUE:   return -EFAULT;
+    default:                return -EFAULT;
+    }
+}
+
+/* Convert kernel ptr to user. Returns 0 on success, negative errno on failure. */
+STATIC INLINE INT SyscallCopyToUser(VOID *Dest, CONST VOID *Src, USIZE Size) {
+    Task *Current = GetCurrentTask();
+    if (!Current || !Current->PageTable) return -EINVAL;
+    if (!Dest || !Src || Size == 0)      return -EINVAL;
+
+    INT Rc = PagingCopyToUser(Current->PageTable, (UINT64)Dest, Src, Size);
+    switch (Rc) {
+    case SUCCESS:           return 0;
+    case NO_OBJECT:         return -EFAULT;
+    case PERMISSION_DENIED: return -EFAULT;
+    case INCORRECT_VALUE:   return -EFAULT;
+    default:                return -EFAULT;
+    }
+}
+
+/* Copy a user string, bounded. Returns 0 on success, negative errno on failure. */
+STATIC INLINE INT SyscallCopyStringFromUserBounded(CONST CHAR *UserStr,
+                                                    CHAR *KernelStr,
+                                                    USIZE MaxLen) {
+    if (!UserStr || !KernelStr || MaxLen == 0) return -EINVAL;
+    if (!IsUserPointer((VOID *)UserStr))       return -EFAULT;
+
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->PageTable) return -EINVAL;
+
+    USIZE I = 0;
+    while (I < MaxLen - 1) {
+        UINT64 Addr = (UINT64)(UserStr + I);
+        UINT64 Off  = Addr & (PAGE_SIZE - 1);
+        USIZE  Chunk = PAGE_SIZE - Off;
+        if (Chunk > MaxLen - 1 - I) Chunk = MaxLen - 1 - I;
+
+        PagingLookupResult R = PagingLookupVirtEx(Cur->PageTable, Addr);
+        if (!R.Present || !(R.Flags & PTE_USER)) return -EFAULT;
+
+        CONST CHAR *Src = (CONST CHAR *)PhysToVirt(R.Phys);
+        for (USIZE K = 0; K < Chunk; K++) {
+            CHAR C = Src[K];
+            KernelStr[I + K] = C;
+            if (C == '\0') return 0;
+        }
+        I += Chunk;
+    }
+    KernelStr[MaxLen - 1] = '\0';
+    return -ENAMETOOLONG;
+}
+
+/* Linux O_* → VFS_O_*. Returns 0 on success, -EINVAL on unknown access mode. */
+STATIC INLINE INT LinuxToVfsOpenFlags(UINT32 LinuxFlags, UINT32 *OutVfsFlags) {
+    UINT32 Access = LinuxFlags & O_ACCMODE;
+    UINT32 Vfs = 0;
+
+    switch (Access) {
+    case O_RDONLY: Vfs = VFS_O_READ;                break;
+    case O_WRONLY: Vfs = VFS_O_WRITE;               break;
+    case O_RDWR:   Vfs = VFS_O_READ | VFS_O_WRITE;  break;
+    default:       return -EINVAL;
+    }
+
+    if (LinuxFlags & O_CREAT)  Vfs |= VFS_O_CREAT;
+    if (LinuxFlags & O_TRUNC)  Vfs |= VFS_O_TRUNC;
+    if (LinuxFlags & O_APPEND) Vfs |= VFS_O_APPEND;
+    if (LinuxFlags & O_EXCL)   Vfs |= VFS_O_EXCL;
+
+    *OutVfsFlags = Vfs;
+    return 0;
+}
+
+STATIC INLINE INT SyscallCopyPathToUser(CONST CHAR *KernelPath, CHAR *UserBuf, USIZE UserSize) {
+    if (!KernelPath || !UserBuf || UserSize == 0) return -EINVAL;
+
+    CONST CHAR *Sep = StrStr(KernelPath, "::");
+    CONST CHAR *PosixPath = KernelPath;
+
+    if (Sep) {
+        PosixPath = Sep + 2;
+    }
+
+    if (PosixPath[0] == '\0') {
+        PosixPath = "/";
+    }
+
+    USIZE PathLen = StrLen(PosixPath) + 1;
+    if (PathLen > UserSize) {
+        return -ERANGE;
+    }
+
+    INT Rc = SyscallCopyToUser(UserBuf, PosixPath, PathLen);
+    return Rc;
+}
+
+/* Resolve the base directory for *at() syscalls. Returns a ref'd inode,
+ * or NULLPTR on error. Caller must VfsInodeUnref. */
+STATIC INLINE VfsInode *SyscallResolveDirBase(INT DirFd) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return NULLPTR;
+
+    if (DirFd == AT_FDCWD) {
+        VfsInode *Base = Cur->Cwd ? Cur->Cwd : VfsCurrentDir;
+        if (!Base) return NULLPTR;
+        VfsInodeRef(Base);
+        return Base;
+    }
+
+    FdEntry *E = FdGet(&Cur->Fds, (UINT32)DirFd);
+    if (!E || E->Kind != FD_KIND_VFS) return NULLPTR;
+    if (E->File->FInode->IMode != FT_DIR) return NULLPTR;
+
+    VfsInodeRef(E->File->FInode);
+    return E->File->FInode;
+}
+
+/* VFS stat → Linux stat. */
+STATIC INLINE VOID VfsStatToLinux(VfsStats *In, LinuxStat64 *Out) {
+    MemSet(Out, 0, sizeof(LinuxStat64));
+    Out->st_dev     = 0;
+    Out->st_ino     = In->StIno;
+    Out->st_nlink   = In->StNlink;
+    Out->st_mode    = In->StMode;
+    Out->st_uid     = In->StUid;
+    Out->st_gid     = In->StGid;
+    Out->st_rdev    = 0;
+    Out->st_size    = (INT64)In->StSize;
+    Out->st_blksize = 4096;
+    Out->st_blocks  = (INT64)((In->StSize + 511) / 512);
+    Out->st_atime   = (INT64)In->StAtime;
+    Out->st_mtime   = (INT64)In->StMtime;
+    Out->st_ctime   = (INT64)In->StCtime;
+}
+
+/* ============================================================================
+ * Handler prototypes
+ * ========================================================================== */
+
+/* File I/O */
+UINT64 SysReadHandler        (UINT64 Fd, UINT64 BufPtr, UINT64 Count);
+UINT64 SysWriteHandler       (UINT64 Fd, UINT64 BufPtr, UINT64 Count);
+UINT64 SysOpenHandler        (UINT64 PathPtr, UINT64 Flags, UINT64 Mode);
+UINT64 SysOpenAtHandler      (UINT64 DirFd, UINT64 PathPtr, UINT64 Flags, UINT64 Mode);
+UINT64 SysCloseHandler       (UINT64 Fd);
+UINT64 SysLseekHandler       (UINT64 Fd, UINT64 Offset, UINT64 Whence);
+UINT64 SysStatHandler        (UINT64 PathPtr, UINT64 StatBufPtr, UINT64 Unused);
+UINT64 SysFstatHandler       (UINT64 Fd, UINT64 StatBufPtr);
+UINT64 SysNewFstatAtHandler  (UINT64 DirFd, UINT64 PathPtr, UINT64 StatBufPtr, UINT64 Flags);
+UINT64 SysGetdents64Handler  (UINT64 Fd, UINT64 DirpPtr, UINT64 Count);
+
+/* Directory operations */
+UINT64 SysGetcwdHandler      (UINT64 BufPtr, UINT64 Size);
+UINT64 SysChdirHandler       (UINT64 PathPtr);
+UINT64 SysFchdirHandler      (UINT64 Fd);
+UINT64 SysMkdirHandler       (UINT64 PathPtr, UINT64 Mode);
+UINT64 SysMkdirAtHandler     (UINT64 DirFd, UINT64 PathPtr, UINT64 Mode);
+UINT64 SysRmdirHandler       (UINT64 PathPtr);
+UINT64 SysUnlinkHandler      (UINT64 PathPtr);
+UINT64 SysUnlinkAtHandler    (UINT64 DirFd, UINT64 PathPtr, UINT64 Flags);
+
+/* Memory */
+UINT64 SysBrkHandler         (UINT64 NewBrk);
+UINT64 SysMmapHandler        (UINT64 Addr, UINT64 Len, UINT64 Prot, UINT64 Flags, UINT64 Fd, UINT64 Off);
+UINT64 SysMunmapHandler      (UINT64 Addr, UINT64 Len);
+
+/* Process */
+UINT64 SysExitHandler        (UINT64 Code);
+UINT64 SysGetPidHandler      (VOID);
+UINT64 SysGetPpidHandler     (VOID);
+UINT64 SysSetPgidHandler     (UINT64 Pid, UINT64 Pgid);
+UINT64 SysGetGroupsHandler   (UINT64 Size, UINT64 ListPtr);
+UINT64 SysSetGroupsHandler   (UINT64 Size, UINT64 ListPtr);
+UINT64 SysForkHandler      (VOID);
+UINT64 SysCloneHandler     (UINT64 Flags, UINT64 ChildStack, UINT64 ParentTid, UINT64 ChildTid, UINT64 Tls);
+UINT64 SysWait4Handler     (UINT64 Pid, UINT64 StatusPtr, UINT64 Options, UINT64 RusagePtr);
+UINT64 SysExitGroupHandler (UINT64 Code);
+UINT64 SysArchPrctlHandler (UINT64 Code, UINT64 Addr);
+UINT64 SysSetTidAddrHandler(UINT64 Ptr);
+UINT64 SysFutexHandler     (UINT64 Uaddr, UINT64 Op, UINT64 Val, UINT64 Timeout, UINT64 Uaddr2, UINT64 Val3);
+
+/* Exposed from Scheduler.c for fork. */
+EXTERN(VOLATILE INT, NextPid);
+
+/* Credentials */
+UINT64 SysGetUidHandler      (VOID);
+UINT64 SysGetEuidHandler     (VOID);
+UINT64 SysGetGidHandler      (VOID);
+UINT64 SysGetEgidHandler     (VOID);
+UINT64 SysSetUidHandler      (UINT64 NewUid);
+UINT64 SysSetGidHandler      (UINT64 NewGid);
+UINT64 Sys2KosGetPwUidHandler       (UINT64 Uid, UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosGetPwNamHandler       (UINT64 NamePtr, UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosCheckPassHandler      (UINT64 NamePtr, UINT64 PassPtr);
+UINT64 Sys2KosGetCurrentUidHandler  (VOID);
+UINT64 Sys2KosGetCurrentGidHandler  (VOID);
+UINT64 Sys2KosSetCurrentUidHandler  (UINT64 NewUid);
+UINT64 Sys2KosSetCurrentGidHandler  (UINT64 NewGid);
+
+/* Misc */
+UINT64 SysRebootHandler             (UINT64 Magic1, UINT64 Magic2, UINT64 Cmd, UINT64 Arg, UINT64 Unused1, UINT64 Unused2);
+UINT64 SysUmount2Handler            (UINT64 TargetPtr, UINT64 Flags);
+UINT64 Sys2KosSmpCountHandler       (VOID);
+UINT64 Sys2KosSmpInfoHandler        (UINT64 Index, UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosGetTicksHandler       (VOID);
+UINT64 Sys2KosStdoutWriteHandler    (UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosStderrWriteHandler    (UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosStdwarnWriteHandler   (UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosStdinReadHandler      (UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosKObjOpenHandler       (UINT64 PathPtr, UINT64 Access);
+UINT64 Sys2KosKObjCloseHandler      (UINT64 Handle);
+UINT64 Sys2KosKObjReadHandler       (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosKObjWriteHandler      (UINT64 Handle, UINT64 BufPtr, UINT64 Size);

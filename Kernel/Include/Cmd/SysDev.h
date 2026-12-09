@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdSysDevRegister(VOID);
-INT CmdSysDevHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdSysDevHandler(INT ArgC, CONST CHAR *ArgV[]);

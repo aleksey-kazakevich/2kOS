@@ -1,3 +1,4 @@
+#include <Limine/LimineParse.h>
 #include <Mem/PhysAlloc.h>
 #include <Mem/Allocator.h>
 #include <Mem/Paging.h>
@@ -11,12 +12,12 @@
 // VALIDATION
 // ============================================================================
 
-BOOL ElfIsValid(const VOID *Image, USIZE ImageSize) {
+BOOL ElfIsValid(CONST VOID *Image, USIZE ImageSize) {
     if (!Image || ImageSize < sizeof(Elf64Ehdr)) return FALSE;
 
-    const Elf64Ehdr *Ehdr = (const Elf64Ehdr *)Image;
+    CONST Elf64Ehdr *Ehdr = (CONST Elf64Ehdr *)Image;
 
-    if (*(const UINT32 *)Ehdr->EIdent != ELF_MAGIC) return FALSE;
+    if (*(CONST UINT32 *)Ehdr->EIdent != ELF_MAGIC) return FALSE;
     if (Ehdr->EIdent[4] != ELFCLASS64) return FALSE;
     if (Ehdr->EIdent[5] != ELFDATA2LSB) return FALSE;
     if (Ehdr->EIdent[6] != ELF_VERSION_CUR) return FALSE;
@@ -31,8 +32,8 @@ BOOL ElfIsValid(const VOID *Image, USIZE ImageSize) {
     return TRUE;
 }
 
-STATIC const Elf64Phdr *ElfGetPhdr(const Elf64Ehdr *Ehdr, INT Index) {
-    return (const Elf64Phdr *)((const UINT8 *)Ehdr
+STATIC CONST Elf64Phdr *ElfGetPhdr(CONST Elf64Ehdr *Ehdr, INT Index) {
+    return (CONST Elf64Phdr *)((CONST UINT8 *)Ehdr
            + Ehdr->EPhOff
            + (UINT64)Index * sizeof(Elf64Phdr));
 }
@@ -70,8 +71,8 @@ STATIC VOID *ElfAllocPage(UINT64 *Pml4, UINT64 Vaddr, UINT64 Flags) {
 // ============================================================================
 
 STATIC INT ElfMapSegment(UINT64 *Pml4,
-                         const Elf64Phdr *Ph,
-                         const UINT8 *Image,
+                         CONST Elf64Phdr *Ph,
+                         CONST UINT8 *Image,
                          USIZE ImageSize) {
     if (Ph->PType != PT_LOAD) return SUCCESS;
     if (Ph->PMemsz == 0) return SUCCESS;
@@ -93,7 +94,7 @@ STATIC INT ElfMapSegment(UINT64 *Pml4,
     if (!(Ph->PFlags & PF_X)) Flags |= PTE_NO_EXEC;
 
     // Load
-    const UINT8 *SrcBase = Image + Ph->POffset;
+    CONST UINT8 *SrcBase = Image + Ph->POffset;
 
     for (UINT64 Va = SegStart; Va < SegEnd; Va += PAGE_SIZE) {
         UINT8 *Dst = (UINT8 *)ElfAllocPage(Pml4, Va, Flags);
@@ -127,7 +128,7 @@ STATIC INT ElfMapSegment(UINT64 *Pml4,
 // ============================================================================
 
 STATIC UINT64 ElfSetupStack(UINT64 *Pml4,
-                            INT ArgC, const CHAR *ArgV[]) {
+                            INT ArgC, CONST CHAR *ArgV[]) {
     UINT64 StackSize = USER_STACK_DEFAULT;
     UINT64 StackBase = USER_STACK_TOP - StackSize;
 
@@ -176,12 +177,12 @@ STATIC UINT64 ElfSetupStack(UINT64 *Pml4,
 
 #define USER_CODE_VADDR_MIN  0x1000ULL
 
-INT ElfLoad(const VOID *Image, USIZE ImageSize,
+INT ElfLoad(CONST VOID *Image, USIZE ImageSize,
             UINT64 **OutPageTable,
             UINT64 *OutEntry,
             UINT64 *OutStackTop,
 	    UINT64 *OutHeapStart,
-            INT ArgC, const CHAR *ArgV[]) {
+            INT ArgC, CONST CHAR *ArgV[]) {
 
     if (!Image || !OutPageTable || !OutEntry || !OutStackTop)
         RETURN(INCORRECT_VALUE);
@@ -189,7 +190,7 @@ INT ElfLoad(const VOID *Image, USIZE ImageSize,
     if (!ElfIsValid(Image, ImageSize))
         RETURN(INCORRECT_VALUE);
 
-    const Elf64Ehdr *Ehdr = (const Elf64Ehdr *)Image;
+    CONST Elf64Ehdr *Ehdr = (CONST Elf64Ehdr *)Image;
 
     // Checking the entry point
     UINT64 Entry = Ehdr->EEntry;
@@ -202,7 +203,7 @@ INT ElfLoad(const VOID *Image, USIZE ImageSize,
     BOOL HasLoad = FALSE;
 
     for (INT I = 0; I < Ehdr->EPhNum; I++) {
-        const Elf64Phdr *Ph = ElfGetPhdr(Ehdr, I);
+        CONST Elf64Phdr *Ph = ElfGetPhdr(Ehdr, I);
         if (Ph->PType != PT_LOAD) continue;
         if (Ph->PMemsz == 0) continue;
         HasLoad = TRUE;
@@ -224,8 +225,8 @@ INT ElfLoad(const VOID *Image, USIZE ImageSize,
 
     // Map all segments
     for (INT I = 0; I < Ehdr->EPhNum; I++) {
-        const Elf64Phdr *Ph = ElfGetPhdr(Ehdr, I);
-        INT Rc = ElfMapSegment(Pml4, Ph, (const UINT8 *)Image, ImageSize);
+        CONST Elf64Phdr *Ph = ElfGetPhdr(Ehdr, I);
+        INT Rc = ElfMapSegment(Pml4, Ph, (CONST UINT8 *)Image, ImageSize);
         if (Rc != SUCCESS) {
             PagingDestroyUserAddressSpace(Pml4);
             return Rc;
@@ -259,7 +260,7 @@ INT ElfLoadFromFile(VfsFile *File,
                     UINT64 *OutEntry,
                     UINT64 *OutStackTop,
 		    UINT64 *OutHeapStart,
-                    INT ArgC, const CHAR *ArgV[]) {
+                    INT ArgC, CONST CHAR *ArgV[]) {
 
     if (!File || !OutPageTable || !OutEntry || !OutStackTop)
         RETURN(INCORRECT_VALUE);
@@ -295,7 +296,7 @@ INT ElfLoadFromFile(VfsFile *File,
 
     // Shipping segments
     for (INT I = 0; I < Ehdr.EPhNum; I++) {
-        const Elf64Phdr *Ph = &Phdrs[I];
+        CONST Elf64Phdr *Ph = &Phdrs[I];
         if (Ph->PType != PT_LOAD) continue;
         if (Ph->PMemsz == 0) continue;
 
@@ -376,9 +377,9 @@ INT ElfLoadFromFile(VfsFile *File,
 // PUBLIC: Task creation
 // ============================================================================
 
-INT UserTaskCreateFromElf(const VOID *Image, USIZE ImageSize,
-                          const CHAR *Name,
-                          INT ArgC, const CHAR *ArgV[]) {
+INT UserTaskCreateFromElf(CONST VOID *Image, USIZE ImageSize,
+                          CONST CHAR *Name,
+                          INT ArgC, CONST CHAR *ArgV[]) {
 
     UINT64 *Pml4 = NULLPTR;
     UINT64 Entry = 0;
@@ -391,9 +392,9 @@ INT UserTaskCreateFromElf(const VOID *Image, USIZE ImageSize,
     return UserTaskCreateFromPageTable(Pml4, Entry, Sp, HeapStart, Name);
 }
 
-INT UserTaskCreateFromElfFile(const CHAR *Path,
-                              const CHAR *Name,
-                              INT ArgC, const CHAR *ArgV[]) {
+INT UserTaskCreateFromElfFile(CONST CHAR *Path,
+                              CONST CHAR *Name,
+                              INT ArgC, CONST CHAR *ArgV[]) {
 
     VfsFile *File = NULLPTR;
     INT Rc = VfsOpen(VfsCurrentDir, Path, VFS_O_READ, &File);
@@ -416,4 +417,27 @@ INT UserTaskCreateFromElfFile(const CHAR *Path,
     }
 
     return UserTaskCreateFromPageTable(Pml4, Entry, Sp, HeapStart, Name);
+}
+
+INT ElfLoadFromModule(CONST CHAR *ModuleName,
+                      UINT64 **OutPageTable,
+                      UINT64 *OutEntry,
+                      UINT64 *OutStackTop,
+                      UINT64 *OutHeapStart,
+                      INT ArgC, CONST CHAR *ArgV[]) {
+    if (!ModuleName || !OutPageTable || !OutEntry || !OutStackTop)
+        RETURN(INCORRECT_VALUE);
+    
+    /* Find the module */
+    struct limine_file *Mod = LimineFindModuleByString(ModuleName);
+    if (!Mod) Mod = LimineFindModuleByPath(ModuleName);
+    if (!Mod || !Mod->address || Mod->size == 0) {
+        StdErrPrintf("elf: module '%s' not found\n", ModuleName);
+        RETURN(NOT_FOUND);
+    }
+    
+    /* Load from memory */
+    return ElfLoad((CONST VOID *)Mod->address, Mod->size,
+                   OutPageTable, OutEntry, OutStackTop, OutHeapStart,
+                   ArgC, ArgV);
 }

@@ -141,8 +141,8 @@ STATIC INLINE FLOAT PowF(FLOAT Base, INT Exp) {
 // Trigonometric functions (Taylor series approximation)
 STATIC INLINE FLOAT SinF(FLOAT X) {
     // Reducing the angle to [-π, π]
-    const FLOAT Pi = 3.14159265f;
-    const FLOAT TwoPi = 2.0f * Pi;
+    CONST FLOAT Pi = 3.14159265f;
+    CONST FLOAT TwoPi = 2.0f * Pi;
     
     while (X > Pi) X -= TwoPi;
     while (X < -Pi) X += TwoPi;
@@ -158,8 +158,8 @@ STATIC INLINE FLOAT SinF(FLOAT X) {
 
 STATIC INLINE FLOAT CosF(FLOAT X) {
     // Reducing the angle to [-π, π]
-    const FLOAT Pi = 3.14159265f;
-    const FLOAT TwoPi = 2.0f * Pi;
+    CONST FLOAT Pi = 3.14159265f;
+    CONST FLOAT TwoPi = 2.0f * Pi;
     
     while (X > Pi) X -= TwoPi;
     while (X < -Pi) X += TwoPi;
@@ -199,7 +199,7 @@ STATIC INLINE FLOAT LogF(FLOAT X) {
     FLOAT Mantissa = 1.0f + ((Bits & 0x7FFFFF) / (FLOAT)(1 << 23));
     
     // log(x) = log(1.m * 2^e) = log(1.m) + e * log(2)
-    const FLOAT Log2 = 0.69314718f;
+    CONST FLOAT Log2 = 0.69314718f;
     
     // Approximation log(1.m)
     FLOAT M1 = Mantissa - 1.0f;

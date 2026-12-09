@@ -38,7 +38,7 @@ STATIC INT DhcpAddOptionByte(UINT8 *Opts, INT *Off, UINT8 Type, UINT8 Value) {
 }
 
 STATIC INT DhcpAddOptionBytes(UINT8 *Opts, INT *Off, UINT8 Type,
-                              const UINT8 *Data, UINT8 Len) {
+                              CONST UINT8 *Data, UINT8 Len) {
     Opts[(*Off)++] = Type;
     Opts[(*Off)++] = Len;
     MemCpy(Opts + *Off, Data, Len);
@@ -137,9 +137,9 @@ STATIC INT DhcpSend(DhcpClient *C, UINT8 MsgType, UINT32 RequestedIp) {
     DhcpAddOptionBytes(Opts, &Off, DHCP_OPT_PARAM_LIST,
                        ParamList, sizeof(ParamList));
 
-    static const CHAR Hostname[] = "2kos";
+    static CONST CHAR Hostname[] = "2kos";
     DhcpAddOptionBytes(Opts, &Off, DHCP_OPT_HOSTNAME,
-                       (const UINT8*)Hostname, sizeof(Hostname) - 1);
+                       (CONST UINT8*)Hostname, sizeof(Hostname) - 1);
 
     Opts[Off++] = DHCP_OPT_END;
 

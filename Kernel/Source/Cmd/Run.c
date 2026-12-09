@@ -67,78 +67,105 @@ STATIC INT CmdRunWait(INT Pid) {
 // HANDLER
 // ============================================================================
 
-INT CmdRunHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdRunHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         CmdRunHelp();
         return -1;
     }
-
+    
     CHAR ResolvedPath[PATH_MAX];
-    const CHAR *Path = ArgV[1];
-
-    /*
-     * If the name has no path separator and no mount prefix,
-     * resolve it through PATH (from /etc/env.conf).
-     * Explicit paths ("SATA1::/bin/x", "/bin/x", "./x") are used as-is.
-     */
-    BOOL LooksLikePath = (StrChr(Path, '/') != NULLPTR) ||
-                         (StrStr(Path, "::") != NULLPTR);
-    if (!LooksLikePath) {
-        if (EnvResolveExec(Path, ResolvedPath, sizeof(ResolvedPath)) == SUCCESS) {
-            Path = ResolvedPath;
+    CONST CHAR *Path = ArgV[1];
+    
+    /* Check if it's a module reference */
+    BOOL IsModule = FALSE;
+    CHAR ModuleName[NAME_MAX + 1];
+    if (StrnCmp(Path, "module:", 7) == 0) {
+        IsModule = TRUE;
+        StrnCpy(ModuleName, Path + 7, sizeof(ModuleName) - 1);
+        ModuleName[sizeof(ModuleName) - 1] = '\0';
+    }
+    
+    /* Resolve through PATH if not a module */
+    if (!IsModule) {
+        BOOL LooksLikePath = (StrChr(Path, '/') != NULLPTR) ||
+                             (StrStr(Path, "::") != NULLPTR);
+        if (!LooksLikePath) {
+            if (EnvResolveExec(Path, ResolvedPath, sizeof(ResolvedPath)) == SUCCESS) {
+                /* Check if resolved to a module */
+                if (StrnCmp(ResolvedPath, "module:", 7) == 0) {
+                    IsModule = TRUE;
+                    StrnCpy(ModuleName, ResolvedPath + 7, sizeof(ModuleName) - 1);
+                    ModuleName[sizeof(ModuleName) - 1] = '\0';
+                } else {
+                    Path = ResolvedPath;
+                }
+            }
         }
     }
-
-    VfsFile *File = NULLPTR;
-    INT Rc = VfsOpen(VfsCurrentDir, Path, VFS_O_READ, &File);
-    if (Rc != SUCCESS) {
-        StdErrPrintf("cannot open '%s'\n", Path);
-        return -1;
-    }
-
-    Elf64Ehdr Ehdr;
-    UINT32 Rd = 0;
-    VfsSeek(File, 0, SEEK_SET);
-    Rc = VfsRead(File, &Ehdr, sizeof(Ehdr), &Rd);
-    if (Rc != SUCCESS || Rd != sizeof(Ehdr)) {
-        StdErrPrintf("cannot read ELF header\n");
-        VfsClose(File);
-        return -1;
-    }
-
-    if (*(const UINT32 *)Ehdr.EIdent != ELF_MAGIC ||
-        Ehdr.EIdent[4] != ELFCLASS64 ||
-        Ehdr.EIdent[5] != ELFDATA2LSB ||
-        Ehdr.EMachine != EM_X86_64) {
-        StdErrPrintf("'%s' is not a valid ELF64\n", Path);
-        VfsClose(File);
-        return -1;
-    }
-
+    
     UINT64 *Pml4 = NULLPTR;
     UINT64 Entry = 0;
     UINT64 Sp = 0;
     UINT64 HeapStart = 0;
-
     INT ProgArgC = ArgC - 1;
-    const CHAR **ProgArgV = &ArgV[1];
-
-    Rc = ElfLoadFromFile(File, &Pml4, &Entry, &Sp, &HeapStart, ProgArgC, ProgArgV);
-    VfsClose(File);
-
-    if (Rc != SUCCESS) {
-        StdErrPrintf("run: ELF load failed (%d): %s\n",
-                      Rc, ReturnCode2String(Rc));
-        return -1;
+    CONST CHAR **ProgArgV = &ArgV[1];
+    INT Rc;
+    
+    if (IsModule) {
+        /* Load from Limine module */
+        Rc = ElfLoadFromModule(ModuleName, &Pml4, &Entry, &Sp, &HeapStart,
+                               ProgArgC, ProgArgV);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("run: module load failed (%d): %s\n",
+                         Rc, ReturnCode2String(Rc));
+            return -1;
+        }
+    } else {
+        /* Load from VFS file */
+        VfsFile *File = NULLPTR;
+        Rc = VfsOpen(VfsCurrentDir, Path, VFS_O_READ, &File);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("cannot open '%s'\n", Path);
+            return -1;
+        }
+        
+        Elf64Ehdr Ehdr;
+        UINT32 Rd = 0;
+        VfsSeek(File, 0, SEEK_SET);
+        Rc = VfsRead(File, &Ehdr, sizeof(Ehdr), &Rd);
+        if (Rc != SUCCESS || Rd != sizeof(Ehdr)) {
+            StdErrPrintf("cannot read ELF header\n");
+            VfsClose(File);
+            return -1;
+        }
+        
+        if (*(CONST UINT32 *)Ehdr.EIdent != ELF_MAGIC ||
+            Ehdr.EIdent[4] != ELFCLASS64 ||
+            Ehdr.EIdent[5] != ELFDATA2LSB ||
+            Ehdr.EMachine != EM_X86_64) {
+            StdErrPrintf("'%s' is not a valid ELF64\n", Path);
+            VfsClose(File);
+            return -1;
+        }
+        
+        Rc = ElfLoadFromFile(File, &Pml4, &Entry, &Sp, &HeapStart,
+                             ProgArgC, ProgArgV);
+        VfsClose(File);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("run: ELF load failed (%d): %s\n",
+                         Rc, ReturnCode2String(Rc));
+            return -1;
+        }
     }
-
-    INT Pid = UserTaskCreateFromPageTable(Pml4, Entry, Sp, HeapStart, Path);
+    
+    INT Pid = UserTaskCreateFromPageTable(Pml4, Entry, Sp, HeapStart,
+                                          IsModule ? ModuleName : Path);
     if (Pid < 0) {
         StdErrPrintf("run: cannot create task (%d)\n", Pid);
         PagingDestroyUserAddressSpace(Pml4);
         return -1;
     }
-
+    
     CmdRunWait(Pid);
     return 0;
 }

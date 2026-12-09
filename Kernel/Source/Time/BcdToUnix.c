@@ -13,7 +13,7 @@ STATIC BOOL IsLeap(UINT32 Year) {
 }
 
 STATIC UINT8 DaysInMonth(UINT32 Year, UINT8 Month) {
-    STATIC const UINT8 Days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    STATIC CONST UINT8 Days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
     if (Month == 2 && IsLeap(Year)) return 29;
     return Days[Month-1];
 }

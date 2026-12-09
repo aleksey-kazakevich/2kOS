@@ -62,7 +62,7 @@ INT KDriverUnregister(KDriver *Driver) {
     RETURN(SUCCESS);
 }
 
-KDriver* KDriverGenerateStruct(const CHAR *Name, UINT8 DCL, BOOL Initialized,
+KDriver* KDriverGenerateStruct(CONST CHAR *Name, UINT8 DCL, BOOL Initialized,
                                 VOID *Priv, KDriverCallback ShutdownCallback) {
     if (!Name) return NULLPTR;
 
@@ -90,7 +90,7 @@ KDriver* KDriverGenerateStruct(const CHAR *Name, UINT8 DCL, BOOL Initialized,
     return StaticDriver;
 }
 
-KDriver* KDriverFindByName(const CHAR *Name) {
+KDriver* KDriverFindByName(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GKDriverLock);

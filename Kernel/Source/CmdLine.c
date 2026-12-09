@@ -13,19 +13,19 @@ STATIC BOOL IsWhitespace(CHAR C) {
     return C == ' ' || C == '\t' || C == '\n' || C == '\r';
 }
 
-STATIC VOID SkipWhitespace(const CHAR **Str) {
+STATIC VOID SkipWhitespace(CONST CHAR **Str) {
     while (**Str && IsWhitespace(**Str)) {
         (*Str)++;
     }
 }
 
-STATIC const CHAR* FindParamValue(const CHAR *Param, const CHAR *CmdLine) {
+STATIC CONST CHAR* FindParamValue(CONST CHAR *Param, CONST CHAR *CmdLine) {
     if (!Param || !CmdLine) return NULLPTR;
     
     USIZE ParamLen = StrLen(Param);
     if (ParamLen == 0) return NULLPTR;
     
-    const CHAR *Pos = CmdLine;
+    CONST CHAR *Pos = CmdLine;
     
     while (*Pos) {
         // Skip whitespace
@@ -34,7 +34,7 @@ STATIC const CHAR* FindParamValue(const CHAR *Param, const CHAR *CmdLine) {
         
         // Check if this parameter matches
         if (StrnCmp(Pos, Param, ParamLen) == 0) {
-            const CHAR *Next = Pos + ParamLen;
+            CONST CHAR *Next = Pos + ParamLen;
             
             // Must be followed by '=' or whitespace or end of string
             if (*Next == '=') {
@@ -55,11 +55,11 @@ STATIC const CHAR* FindParamValue(const CHAR *Param, const CHAR *CmdLine) {
     return NULLPTR;
 }
 
-STATIC const CHAR* FindParamValueWithType(const CHAR *Param, const CHAR **EndPtr) {
-    const CHAR *CmdLine = GCmdLineBuffer;
+STATIC CONST CHAR* FindParamValueWithType(CONST CHAR *Param, CONST CHAR **EndPtr) {
+    CONST CHAR *CmdLine = GCmdLineBuffer;
     if (!CmdLine || !*CmdLine) return NULLPTR;
     
-    const CHAR *Value = FindParamValue(Param, CmdLine);
+    CONST CHAR *Value = FindParamValue(Param, CmdLine);
     if (!Value) return NULLPTR;
     
     // If Value == Param, it's a flag (no '=' sign)
@@ -74,7 +74,7 @@ STATIC const CHAR* FindParamValueWithType(const CHAR *Param, const CHAR **EndPtr
     }
     
     if (EndPtr) {
-        const CHAR *End = Value;
+        CONST CHAR *End = Value;
         while (*End && !IsWhitespace(*End)) {
             End++;
         }
@@ -84,22 +84,22 @@ STATIC const CHAR* FindParamValueWithType(const CHAR *Param, const CHAR **EndPtr
     return Value;
 }
 
-const CHAR* CmdLineGetRaw(VOID) {
+CONST CHAR* CmdLineGetRaw(VOID) {
     return GCmdLineBuffer;
 }
 
-BOOL CmdLineHasParam(const CHAR *Param) {
+BOOL CmdLineHasParam(CONST CHAR *Param) {
     if (!GInitialized) return FALSE;
     return FindParamValue(Param, GCmdLineBuffer) != NULLPTR;
 }
 
-BOOL CmdLineIsFlagSet(const CHAR *Param) {
+BOOL CmdLineIsFlagSet(CONST CHAR *Param) {
     if (!GInitialized) return FALSE;
     
-    const CHAR *CmdLine = GCmdLineBuffer;
+    CONST CHAR *CmdLine = GCmdLineBuffer;
     if (!CmdLine || !*CmdLine) return FALSE;
     
-    const CHAR *Pos = CmdLine;
+    CONST CHAR *Pos = CmdLine;
     USIZE ParamLen = StrLen(Param);
     
     while (*Pos) {
@@ -107,7 +107,7 @@ BOOL CmdLineIsFlagSet(const CHAR *Param) {
         if (!*Pos) break;
         
         if (StrnCmp(Pos, Param, ParamLen) == 0) {
-            const CHAR *Next = Pos + ParamLen;
+            CONST CHAR *Next = Pos + ParamLen;
             // Must be followed by whitespace or end of string (no '=' sign)
             if (*Next == '\0' || IsWhitespace(*Next)) {
                 return TRUE;
@@ -122,10 +122,10 @@ BOOL CmdLineIsFlagSet(const CHAR *Param) {
     return FALSE;
 }
 
-BOOL CmdLineGetBool(const CHAR *Param, BOOL Default) {
+BOOL CmdLineGetBool(CONST CHAR *Param, BOOL Default) {
     if (!GInitialized) return Default;
     
-    const CHAR *Value = FindParamValue(Param, GCmdLineBuffer);
+    CONST CHAR *Value = FindParamValue(Param, GCmdLineBuffer);
     if (!Value) return Default;
     
     // Check if it's a flag without value
@@ -160,11 +160,11 @@ BOOL CmdLineGetBool(const CHAR *Param, BOOL Default) {
     return TRUE;
 }
 
-INT CmdLineGetInt(const CHAR *Param, INT Default) {
+INT CmdLineGetInt(CONST CHAR *Param, INT Default) {
     if (!GInitialized) return Default;
     
-    const CHAR *End = NULLPTR;
-    const CHAR *Value = FindParamValueWithType(Param, &End);
+    CONST CHAR *End = NULLPTR;
+    CONST CHAR *Value = FindParamValueWithType(Param, &End);
     if (!Value || Value == Param) return Default;
     if (!End || End == Value) return Default;
     
@@ -178,11 +178,11 @@ INT CmdLineGetInt(const CHAR *Param, INT Default) {
     return AToI(Temp);
 }
 
-const CHAR* CmdLineGetString(const CHAR *Param, const CHAR *Default) {
+CONST CHAR* CmdLineGetString(CONST CHAR *Param, CONST CHAR *Default) {
     if (!GInitialized) return Default;
     
-    const CHAR *End = NULLPTR;
-    const CHAR *Value = FindParamValueWithType(Param, &End);
+    CONST CHAR *End = NULLPTR;
+    CONST CHAR *Value = FindParamValueWithType(Param, &End);
     if (!Value || Value == Param) return Default;
     if (!End || End == Value) return Default;
     
@@ -191,11 +191,11 @@ const CHAR* CmdLineGetString(const CHAR *Param, const CHAR *Default) {
     return Value;
 }
 
-UINT64 CmdLineGetHex(const CHAR *Param, UINT64 Default) {
+UINT64 CmdLineGetHex(CONST CHAR *Param, UINT64 Default) {
     if (!GInitialized) return Default;
     
-    const CHAR *End = NULLPTR;
-    const CHAR *Value = FindParamValueWithType(Param, &End);
+    CONST CHAR *End = NULLPTR;
+    CONST CHAR *Value = FindParamValueWithType(Param, &End);
     if (!Value || Value == Param) return Default;
     if (!End || End == Value) return Default;
     
@@ -207,7 +207,7 @@ UINT64 CmdLineGetHex(const CHAR *Param, UINT64 Default) {
     Temp[Len] = '\0';
     
     UINT64 Result = 0;
-    const CHAR *P = Temp;
+    CONST CHAR *P = Temp;
     
     // Skip "0x" prefix
     if (P[0] == '0' && (P[1] == 'x' || P[1] == 'X')) {
@@ -233,7 +233,7 @@ UINT64 CmdLineGetHex(const CHAR *Param, UINT64 Default) {
 }
 
 
-VOID CmdLineSet(const CHAR *CmdLine) {
+VOID CmdLineSet(CONST CHAR *CmdLine) {
     if (!CmdLine) {
         GCmdLineBuffer[0] = '\0';
         return;
@@ -246,7 +246,7 @@ VOID CmdLineSet(const CHAR *CmdLine) {
 VOID CmdLineInit(VOID) {
     if (GInitialized) return;
     
-    const CHAR *CmdLine = "";
+    CONST CHAR *CmdLine = "";
     
     CmdLineSet(CmdLine);
     GInitialized = TRUE;

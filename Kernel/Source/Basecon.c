@@ -13,20 +13,24 @@
 #include <SpinLock.h>
 #include <Basecon.h>
 #include <Return.h>
+#include <Asm/Io.h>
 #include <Rgb.h>
 #include <Gdl.h>
 
-STATIC BOOL BaseconEnabled = FALSE;
-STATIC Basecon GBasecon = {0};
+BOOL BaseconEnabled = FALSE;
+Basecon GBasecon = {0};
 
 STATIC BaseconInputCallback GInputCallback = NULLPTR;
 STATIC VOID *GInputCallbackUserData = NULLPTR;
 STATIC BOOL GBaseconSubscribed = FALSE;
-STATIC volatile BOOL GRunning = TRUE;
+STATIC VOLATILE BOOL GRunning = TRUE;
 STATIC BOOL GConsoleThreadsStarted = FALSE;
 STATIC Task *GConsoleTask = NULLPTR;      /* input thread  */
-STATIC Task *GConsoleOutTask = NULLPTR;   /* output/present thread */
+Task *GConsoleOutTask = NULLPTR;   /* output/present thread */
 STATIC KObj *GConsoleOutObj = NULLPTR;    /* \Kernel\Consoles\Basecon */
+STATIC VOLATILE BOOL GReadLineMode = FALSE;
+STATIC VOLATILE BOOL GReadLineDone = FALSE;
+STATIC Task         *GReadLineTask = NULLPTR;
 
 extern VOID VfsUpdateCurrentPath(VOID);
 
@@ -36,9 +40,9 @@ extern VOID VfsUpdateCurrentPath(VOID);
 
 STATIC struct {
     BaseconKeyEvent Events[BASECON_KEY_QUEUE_SIZE];
-    volatile UINT32 Head;
-    volatile UINT32 Tail;
-    volatile BOOL Blocked;
+    VOLATILE UINT32 Head;
+    VOLATILE UINT32 Tail;
+    VOLATILE BOOL Blocked;
     SpinLock Lock;
 } GKeyQueue = {0};
 
@@ -51,7 +55,7 @@ STATIC struct {
  * next draw will set it again.
  * ========================================================================== */
 
-STATIC volatile BOOL GNeedPresent = FALSE;
+STATIC VOLATILE BOOL GNeedPresent = FALSE;
 
 STATIC VOID BaseconRequestPresent(VOID) {
     GNeedPresent = TRUE;
@@ -93,7 +97,7 @@ STATIC INLINE VOID BaseconDrawCell(CHAR Ch, UINT32 X, UINT32 Y,
     }
 }
 
-STATIC INLINE VOID BaseconDrawStringAt(const CHAR *S, UINT32 X, UINT32 Y,
+STATIC INLINE VOID BaseconDrawStringAt(CONST CHAR *S, UINT32 X, UINT32 Y,
                                         FramebufferColor Fg,
                                         FramebufferColor Bg) {
     GdlLayer *L = BaseconLayer();
@@ -161,37 +165,30 @@ STATIC VOID BaseconScrollUpLocked(VOID) {
 
     UINT32 SW = GdlGetWidth();
     UINT32 SH = GdlGetHeight();
-    if (SW == 0 || SH == 0) return;
-
     UINT32 LinePixels = FONT_LINE_HEIGHT;
     if (LinePixels >= SH) return;
 
     UINT32 Stride = L->Mode.Pitch / 4;
     if (Stride == 0) Stride = L->Mode.Width;
 
-    for (UINT32 Row = LinePixels; Row < SH; Row++) {
-        UINT32 *Src = L->Buffer + (USIZE)Row * Stride;
-        UINT32 *Dst = L->Buffer + (USIZE)(Row - LinePixels) * Stride;
-        MemMove(Dst, Src, (USIZE)SW * sizeof(UINT32));
-    }
+    UINT8 *Base = (UINT8 *)L->Buffer;
+    UINT64 SrcOff  = (UINT64)LinePixels * Stride * 4;
+    UINT64 DstOff  = 0;
+    UINT64 MoveLen = (UINT64)(SH - LinePixels) * Stride * 4;
+    MemMove(Base + DstOff, Base + SrcOff, (USIZE)MoveLen);
 
     UINT32 BgPx = GDL_COLOR(GBasecon.Bg);
-    for (UINT32 Row = SH - LinePixels; Row < SH; Row++) {
-        UINT32 *Dst = L->Buffer + (USIZE)Row * Stride;
-        for (UINT32 Col = 0; Col < SW; Col++) Dst[Col] = BgPx;
-    }
+    UINT32 *LastRow = L->Buffer + (UINT64)(SH - LinePixels) * Stride;
+    FastMemSet32(LastRow, BgPx, SW * LinePixels);
 
-    for (UINT32 Y = 0; Y + 1 < GBasecon.Height; Y++) {
-        MemCpy(&GBasecon.Screen[Y][0],
-               &GBasecon.Screen[Y + 1][0],
+    for (UINT32 Y = 0; Y + 1 < GBasecon.Height; Y++)
+        MemCpy(&GBasecon.Screen[Y][0], &GBasecon.Screen[Y + 1][0],
                sizeof(BaseconCell) * GBasecon.Width);
-    }
     for (UINT32 X = 0; X < GBasecon.Width; X++) {
         GBasecon.Screen[GBasecon.Height - 1][X].Ch = ' ';
         GBasecon.Screen[GBasecon.Height - 1][X].Fg = GBasecon.Fg;
         GBasecon.Screen[GBasecon.Height - 1][X].Bg = GBasecon.Bg;
     }
-
     GdlMarkFullDirty(L);
 }
 
@@ -219,11 +216,292 @@ STATIC VOID BaseconEnsureCursorLocked(VOID) {
  * single GdlDrawChar (which itself only takes L->DirtyLock briefly).
  * ========================================================================== */
 
+STATIC VOID BaseconEraseCellLocked(UINT32 X, UINT32 Y) {
+    if (X >= GBasecon.Width || Y >= GBasecon.Height) return;
+    BaseconCell *C = &GBasecon.Screen[Y][X];
+    C->Ch = ' ';
+    C->Fg = GBasecon.Fg;
+    C->Bg = GBasecon.Bg;
+    BaseconDrawCell(' ', X, Y, C->Fg, C->Bg);
+}
+
+STATIC VOID BaseconEraseInLineLocked(UINT32 Mode) {
+    UINT32 Y = GBasecon.CursorY;
+    if (Y >= GBasecon.Height) return;
+    UINT32 X0, X1;
+    switch (Mode) {
+        case 0:  X0 = GBasecon.CursorX; X1 = GBasecon.Width; break;
+        case 1:  X0 = 0;                X1 = GBasecon.CursorX + 1; break;
+        case 2:  X0 = 0;                X1 = GBasecon.Width; break;
+        default: return;
+    }
+    if (X0 >= GBasecon.Width) return;
+    if (X1 > GBasecon.Width) X1 = GBasecon.Width;
+    for (UINT32 X = X0; X < X1; X++) {
+        BaseconEraseCellLocked(X, Y);
+    }
+}
+
+STATIC VOID BaseconEraseInDisplayLocked(UINT32 Mode) {
+    UINT32 Cy = GBasecon.CursorY;
+    UINT32 Cx = GBasecon.CursorX;
+
+    switch (Mode) {
+        case 0:
+            /* From cursor to end of screen. */
+            BaseconEraseInLineLocked(0);
+            for (UINT32 Y = Cy + 1; Y < GBasecon.Height; Y++) {
+                for (UINT32 X = 0; X < GBasecon.Width; X++) {
+                    BaseconEraseCellLocked(X, Y);
+                }
+            }
+            break;
+
+        case 1:
+            /* From start to cursor. */
+            for (UINT32 Y = 0; Y < Cy; Y++) {
+                for (UINT32 X = 0; X < GBasecon.Width; X++) {
+                    BaseconEraseCellLocked(X, Y);
+                }
+            }
+            BaseconEraseInLineLocked(1);
+            break;
+
+        case 2:
+            /* Whole screen. */
+            for (UINT32 Y = 0; Y < GBasecon.Height; Y++) {
+                for (UINT32 X = 0; X < GBasecon.Width; X++) {
+                    BaseconEraseCellLocked(X, Y);
+                }
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
+STATIC VOID BaseconCursorSetLocked(UINT32 Row, UINT32 Col) {
+    /* ANSI is 1-based. Clamp. */
+    if (Row < 1) Row = 1;
+    if (Col < 1) Col = 1;
+    if (Row > GBasecon.Height) Row = GBasecon.Height;
+    if (Col > GBasecon.Width)  Col = GBasecon.Width;
+
+    GBasecon.CursorY = Row - 1;
+    GBasecon.CursorX = Col - 1;
+}
+
+STATIC VOID BaseconCursorMoveLocked(INT32 DX, INT32 DY) {
+    INT32 X = (INT32)GBasecon.CursorX + DX;
+    INT32 Y = (INT32)GBasecon.CursorY + DY;
+    if (X < 0) X = 0;
+    if (Y < 0) Y = 0;
+    if (X >= (INT32)GBasecon.Width)  X = (INT32)GBasecon.Width  - 1;
+    if (Y >= (INT32)GBasecon.Height) Y = (INT32)GBasecon.Height - 1;
+    GBasecon.CursorX = (UINT32)X;
+    GBasecon.CursorY = (UINT32)Y;
+}
+
+/* SGR: minimal colour support. Maps ANSI 30-37 / 40-47 / 1 /
+ * 0 / 39 / 49 to the named RGB palette. */
+STATIC VOID BaseconApplySgrLocked(UINT8 *Params, UINT8 Count) {
+    static CONST FramebufferColor Palette[8] = {
+        {0,   0,   0,   255},   /* 30 black   */
+        {170, 0,   0,   255},   /* 31 red     */
+        {0,   170, 0,   255},   /* 32 green   */
+        {170, 85,  0,   255},   /* 33 yellow  */
+        {0,   0,   170, 255},   /* 34 blue    */
+        {170, 0,   170, 255},   /* 35 magenta */
+        {0,   170, 170, 255},   /* 36 cyan    */
+        {170, 170, 170, 255},   /* 37 white   */
+    };
+    static CONST FramebufferColor Bright[8] = {
+        {85,  85,  85,  255},
+        {255, 85,  85,  255},
+        {85,  255, 85,  255},
+        {255, 255, 85,  255},
+        {85,  85,  255, 255},
+        {255, 85,  255, 255},
+        {85,  255, 255, 255},
+        {255, 255, 255, 255},
+    };
+
+    FramebufferColor DefaultFg = RGB_TO_COLOR(RGB_GRAY);
+    FramebufferColor DefaultBg = RGB_TO_COLOR(RGB_BLACK);
+
+    if (Count == 0) {
+        /* ESC[m == ESC[0m */
+        GBasecon.Fg = DefaultFg;
+        GBasecon.Bg = DefaultBg;
+        return;
+    }
+
+    for (UINT8 I = 0; I < Count; I++) {
+        UINT8 P = Params[I];
+        if (P == 0) {
+            GBasecon.Fg = DefaultFg;
+            GBasecon.Bg = DefaultBg;
+        } else if (P == 1) {
+            /* Bright. Applies to subsequent 30-37. We cannot
+             * easily remap already-set colours, so set a flag by
+             * using the bright palette for the next fg/bg.
+             * Simplified: just remember Bright was requested. */
+            /* Marker: shift fg by +8; Palette[I+8] in the next if. */
+            GBasecon.Fg = Bright[(GBasecon.Fg.R > 128) ? 7 : 0];
+        } else if (P >= 30 && P <= 37) {
+            GBasecon.Fg = Palette[P - 30];
+        } else if (P == 39) {
+            GBasecon.Fg = DefaultFg;
+        } else if (P >= 40 && P <= 47) {
+            GBasecon.Bg = Palette[P - 40];
+        } else if (P == 49) {
+            GBasecon.Bg = DefaultBg;
+        } else if (P == 7) {
+            FramebufferColor T = GBasecon.Fg;
+            GBasecon.Fg = GBasecon.Bg;
+            GBasecon.Bg = T;
+        } else {
+            /* Unsupported SGR; ignore. */
+        }
+    }
+}
+
+STATIC VOID BaseconAnsiDispatchLocked(UINT8 Final) {
+    UINT8 P0 = (GBasecon.AnsiParamCount > 0) ? GBasecon.AnsiParams[0] : 0;
+    UINT8 P1 = (GBasecon.AnsiParamCount > 1) ? GBasecon.AnsiParams[1] : 0;
+
+    switch (Final) {
+    case 'H':
+    case 'f':
+        BaseconCursorSetLocked(P0 ? P0 : 1, P1 ? P1 : 1);
+        break;
+
+    case 'A':
+        BaseconCursorMoveLocked(0, -(INT32)(P0 ? P0 : 1));
+        break;
+    case 'B':
+        BaseconCursorMoveLocked(0, (INT32)(P0 ? P0 : 1));
+        break;
+    case 'C':
+        BaseconCursorMoveLocked((INT32)(P0 ? P0 : 1), 0);
+        break;
+    case 'D':
+        BaseconCursorMoveLocked(-(INT32)(P0 ? P0 : 1), 0);
+        break;
+
+    case 'G':
+        BaseconCursorSetLocked(GBasecon.CursorY + 1, P0 ? P0 : 1);
+        break;
+    case 'd':
+        BaseconCursorSetLocked(P0 ? P0 : 1, GBasecon.CursorX + 1);
+        break;
+
+    case 'J':
+        BaseconEraseInDisplayLocked(P0);
+        break;
+    case 'K':
+        BaseconEraseInLineLocked(P0);
+        break;
+
+    case 'm':
+        BaseconApplySgrLocked(GBasecon.AnsiParams, GBasecon.AnsiParamCount);
+        break;
+
+    case 'h':
+    case 'l': {
+        if (GBasecon.AnsiPriv == '?' && GBasecon.AnsiParamCount >= 1) {
+            if (P0 == 25) {
+                GBasecon.CursorVisible = (Final == 'h');
+            }
+        }
+        break;
+    }
+
+    default:
+        /* Unknown final byte: ignore. */
+        break;
+    }
+}
+
 STATIC VOID BaseconPutCharLocked(CHAR C) {
     if (!GBasecon.Initialized || !BaseconEnabled) return;
 
     UINT8 U = (UINT8)C;
 
+    /* -------- ANSI state machine -------- */
+    switch (GBasecon.AnsiState) {
+    case 0: /* normal */
+        if (U == 0x1B) {
+            GBasecon.AnsiState = 1;
+            return;
+        }
+        break;
+
+    case 1: /* ESC */
+        if (U == '[') {
+            GBasecon.AnsiState = 2;
+            GBasecon.AnsiPriv = 0;
+            GBasecon.AnsiParamCount = 0;
+            GBasecon.AnsiParamCur = 0;
+            GBasecon.AnsiParamValid = FALSE;
+            return;
+        }
+        if (U == '7') {           /* save cursor */
+            GBasecon.SavedCursorX = GBasecon.CursorX;
+            GBasecon.SavedCursorY = GBasecon.CursorY;
+            GBasecon.AnsiState = 0;
+            return;
+        }
+        if (U == '8') {           /* restore cursor */
+            GBasecon.CursorX = GBasecon.SavedCursorX;
+            GBasecon.CursorY = GBasecon.SavedCursorY;
+            GBasecon.AnsiState = 0;
+            return;
+        }
+        /* Unknown ESC x: consume and return to normal. */
+        GBasecon.AnsiState = 0;
+        return;
+
+    case 2: /* CSI: either '?' for private, digits, ';', or final byte */
+        if (U == '?') {
+            GBasecon.AnsiPriv = '?';
+            return;
+        }
+        if (U >= '0' && U <= '9') {
+            if (GBasecon.AnsiParamCount < 8) {
+                UINT32 V = (UINT32)GBasecon.AnsiParamCur * 10 + (U - '0');
+                if (V > 255) V = 255;
+                GBasecon.AnsiParamCur = (UINT8)V;
+                GBasecon.AnsiParamValid = TRUE;
+            }
+            return;
+        }
+        if (U == ';') {
+            if (GBasecon.AnsiParamCount < 8) {
+                GBasecon.AnsiParams[GBasecon.AnsiParamCount++] =
+                    GBasecon.AnsiParamValid ? GBasecon.AnsiParamCur : 0;
+            }
+            GBasecon.AnsiParamCur = 0;
+            GBasecon.AnsiParamValid = FALSE;
+            return;
+        }
+        /* Final byte: 0x40..0x7E. Flush current param. */
+        if (U >= 0x40 && U <= 0x7E) {
+            if (GBasecon.AnsiParamCount < 8) {
+                GBasecon.AnsiParams[GBasecon.AnsiParamCount++] =
+                    GBasecon.AnsiParamValid ? GBasecon.AnsiParamCur : 0;
+            }
+            BaseconAnsiDispatchLocked(U);
+            GBasecon.AnsiState = 0;
+            return;
+        }
+        /* Invalid byte in CSI: consume and reset. */
+        GBasecon.AnsiState = 0;
+        return;
+    }
+
+    /* -------- regular character handling (old code) -------- */
     if (C == '\r') { GBasecon.CursorX = 0; return; }
     if (C == '\n') { BaseconNewlineLocked(); return; }
     if (C == '\b') {
@@ -255,14 +533,10 @@ STATIC VOID BaseconPutCharLocked(CHAR C) {
     GBasecon.CursorX++;
 }
 
-STATIC VOID BaseconPutStringLocked(const CHAR *Str) {
+STATIC VOID BaseconPutStringLocked(CONST CHAR *Str) {
     if (!GBasecon.Initialized || !Str || !BaseconEnabled) return;
     while (*Str) BaseconPutCharLocked(*Str++);
 }
-
-/* ============================================================================
- * Full redraw from Screen[][]. Rare. Called from BaseconRedrawFull only.
- * ========================================================================== */
 
 STATIC VOID BaseconRedrawFullLocked(VOID) {
     if (!GBasecon.Initialized || !BaseconEnabled) return;
@@ -277,6 +551,25 @@ STATIC VOID BaseconRedrawFullLocked(VOID) {
         }
     }
 
+    /* Draw cursor on top. */
+    if (GBasecon.CursorVisible && !GBasecon.PromptPending &&
+	GBasecon.Input.PromptRow != BASECON_PROMPT_ROW_INVALID &&
+        GBasecon.CursorX < GBasecon.Width &&
+        GBasecon.CursorY < GBasecon.Height) {
+        BaseconCell *C = &GBasecon.Screen[GBasecon.CursorY][GBasecon.CursorX];
+        CHAR Ch = C->Ch ? C->Ch : ' ';
+        BaseconDrawCell(Ch, GBasecon.CursorX, GBasecon.CursorY,
+                        C->Bg, C->Fg);
+    }
+
+    BaseconRequestPresent();
+}
+
+VOID BaseconRedrawFull(VOID) {
+    if (!GBasecon.Initialized) return;
+    UINTPTR Flags = SpinLockAcquireIrq(&GBasecon.Lock);
+    BaseconRedrawFullLocked();
+    SpinLockReleaseIrq(&GBasecon.Lock, Flags);
     BaseconRequestPresent();
 }
 
@@ -302,9 +595,15 @@ VOID BaseconQueueKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed) 
     BOOL NeedWake = GKeyQueue.Blocked;
     GKeyQueue.Blocked = FALSE;
 
+    Task *ReadTask   = GReadLineMode ? GReadLineTask   : NULLPTR;
+    Task *Console    = GReadLineMode ? NULLPTR          : GConsoleTask;
+
     SpinLockReleaseIrq(&GKeyQueue.Lock, Flags);
 
-    if (NeedWake && GConsoleTask) TaskWakeup(GConsoleTask);
+    if (NeedWake) {
+    	if (GReadLineMode && GReadLineTask) TaskWakeup(GReadLineTask);
+    	else if (GConsoleTask)              TaskWakeup(GConsoleTask);
+    }
 }
 
 /* ============================================================================
@@ -337,6 +636,8 @@ STATIC UINT32 BaseconCursorScreenY(VOID) {
 
 STATIC VOID BaseconEraseCursor(VOID) {
     if (!GBasecon.Initialized || !GBasecon.InputMode) return;
+    if (GBasecon.Input.PromptRow == BASECON_PROMPT_ROW_INVALID) return;
+    if (GBasecon.PromptPending) return;
     UINT32 PromptLen = (UINT32)StrLen(GBasecon.Prompt);
     UINT32 LogicalCursor = PromptLen + GBasecon.Input.CursorPos;
     UINT32 ViewStart = GBasecon.Input.ViewStart;
@@ -358,7 +659,8 @@ STATIC VOID BaseconEraseCursor(VOID) {
 
 STATIC VOID BaseconDrawCursor(BOOL On) {
     if (!GBasecon.Initialized || !GBasecon.InputMode) return;
-
+    if (GBasecon.Input.PromptRow == BASECON_PROMPT_ROW_INVALID) return;
+    if (GBasecon.PromptPending) return;
     UINT32 PromptLen = (UINT32)StrLen(GBasecon.Prompt);
     UINT32 LogicalCursor = PromptLen + GBasecon.Input.CursorPos;
     UINT32 ViewStart = GBasecon.Input.ViewStart;
@@ -506,7 +808,10 @@ VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed
     if (!GBasecon.Initialized || !BaseconEnabled) return;
     if (!Pressed) return;
 
-    if (GBasecon.PromptPending) return;
+    if (GBasecon.PromptPending) {
+    	if (GConsoleOutTask) TaskWakeup(GConsoleOutTask);
+    	return;
+    }
 
     UINT8 CharCode = (UINT8)Ascii;
 
@@ -635,16 +940,15 @@ VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed
         *CursorPos = 0;
         GBasecon.Input.ViewStart = 0;
         Buffer[0] = '\0';
-        GBasecon.InputMode = FALSE;
-        GBasecon.CursorBlinkShow = FALSE;
-        GBasecon.CursorBlinkOn   = FALSE;
+
+    	GBasecon.Input.PromptRow = BASECON_PROMPT_ROW_INVALID;
+    	GBasecon.PromptPending   = TRUE;
 
         BOOL NeedRestart = !GBasecon.WaitingForProgram;
         SpinLockReleaseIrq(&GBasecon.Lock, Flags);
 
         BaseconRequestPresent();
         if (Cb) Cb(CbBuffer, CbData);
-        if (NeedRestart) BaseconInputStart();
         return;
     }
 
@@ -813,7 +1117,7 @@ VOID BaseconPutChar(CHAR C) {
     BaseconRequestPresent();
 }
 
-VOID BaseconPutString(const CHAR *Str) {
+VOID BaseconPutString(CONST CHAR *Str) {
     if (!Str) return;
     if (!GBasecon.Initialized || !BaseconEnabled) {
         KLogPrint(Str);
@@ -825,7 +1129,7 @@ VOID BaseconPutString(const CHAR *Str) {
     BaseconRequestPresent();
 }
 
-INT BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...) {
+INT BaseconPrintf(BaseconMsgType Type, CONST CHAR *Fmt, ...) {
     if (!Fmt) RETURN(INCORRECT_VALUE);
 
     CHAR Buffer[1024];
@@ -835,7 +1139,7 @@ INT BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...) {
     VaEnd(Args);
     if (Result <= 0) RETURN(Result);
 
-    const CHAR *Prefix = NULLPTR;
+    CONST CHAR *Prefix = NULLPTR;
     switch (Type) {
         case BASECON_TYPE_ERROR:   Prefix = "E: "; break;
         case BASECON_TYPE_INFO:    Prefix = "I: "; break;
@@ -847,14 +1151,6 @@ INT BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...) {
     if (Prefix) BaseconPutString(Prefix);
     BaseconPutString(Buffer);
     RETURN(Result);
-}
-
-VOID BaseconRedrawFull(VOID) {
-    if (!GBasecon.Initialized) return;
-    UINTPTR Flags = SpinLockAcquireIrq(&GBasecon.Lock);
-    BaseconRedrawFullLocked();
-    SpinLockReleaseIrq(&GBasecon.Lock, Flags);
-    BaseconRequestPresent();
 }
 
 VOID BaseconCheckProgramStatus(VOID) {
@@ -906,7 +1202,7 @@ VOID BaseconClear(VOID) {
     BaseconRequestPresent();
 }
 
-VOID BaseconSetPrompt(const CHAR *Prompt) {
+VOID BaseconSetPrompt(CONST CHAR *Prompt) {
     if (!GBasecon.Initialized) return;
     UINTPTR Flags = SpinLockAcquireIrq(&GBasecon.Lock);
     if (Prompt) {
@@ -919,7 +1215,12 @@ VOID BaseconSetPrompt(const CHAR *Prompt) {
 }
 
 VOID BaseconInputStart(VOID) {
-    if (!GBasecon.Initialized || !BaseconEnabled) return;
+    COMLOG("[4] BaseconInputStart: enabled=%d init=%d consoleTask=%p",
+     BaseconEnabled, GBasecon.Initialized, GConsoleTask);
+    if (!GBasecon.Initialized || !BaseconEnabled) {
+        COMLOG("[4] !!! EARLY EXIT !!!");
+        return;
+    }
     if (GBasecon.WaitingForProgram) return;
 
     VfsUpdateCurrentPath();
@@ -932,16 +1233,31 @@ VOID BaseconInputStart(VOID) {
 
     UINTPTR Flags = SpinLockAcquireIrq(&GBasecon.Lock);
 
+    /* NEW: erase the text cursor at its OLD position before we
+     * invalidate PromptRow. Otherwise it stays drawn on screen
+     * until the next blink tick, which will erase it at the NEW
+     * (invalid) position and leave a ghost. */
+    BaseconEraseCursor();
+
     GBasecon.InputMode = TRUE;
     GBasecon.Input.Length = 0;
     GBasecon.Input.CursorPos = 0;
     GBasecon.Input.ViewStart = 0;
     GBasecon.Input.Buffer[0] = '\0';
     GBasecon.PromptPending = TRUE;
+
+    /* NEW: until kconsoleout prints the prompt, PromptRow is stale.
+     * Any BaseconDrawCursor / BaseconEraseCursor must do nothing. */
+    GBasecon.Input.PromptRow = BASECON_PROMPT_ROW_INVALID;
+
     GBasecon.CursorBlinkShow = TRUE;
     GBasecon.CursorBlinkOn   = FALSE;
 
     SpinLockReleaseIrq(&GBasecon.Lock, Flags);
+
+    BaseconRequestPresent();
+
+    if (GConsoleTask) TaskWakeup(GConsoleTask);
 }
 
 VOID BaseconInputEnd(VOID) {
@@ -955,7 +1271,7 @@ VOID BaseconInputEnd(VOID) {
     BaseconRequestPresent();
 }
 
-const CHAR* BaseconGetInput(VOID) {
+CONST CHAR* BaseconGetInput(VOID) {
     if (!GBasecon.Initialized) return NULLPTR;
     return GBasecon.Input.Buffer;
 }
@@ -1014,6 +1330,13 @@ INT BaseconInit(Framebuffer *FB) {
     GBasecon.CursorBlinkMs = 500;
     GBasecon.CursorBlinkShow = FALSE;
     GBasecon.CursorBlinkOn   = FALSE;
+    GBasecon.AnsiState = 0;
+    GBasecon.AnsiPriv = 0;
+    GBasecon.AnsiParamCount = 0;
+    GBasecon.AnsiParamCur = 0;
+    GBasecon.AnsiParamValid = FALSE;
+    GBasecon.SavedCursorX = 0;
+    GBasecon.SavedCursorY = 0;
 
     for (UINT32 Y = 0; Y < GBasecon.Height; Y++) {
         for (UINT32 X = 0; X < GBasecon.Width; X++) {
@@ -1046,6 +1369,15 @@ STATIC VOID ConsoleThread(VOID) {
     GConsoleTask = GetCurrentTask();
 
     while (GRunning) {
+        if (BaseconIsReadingLine()) {
+            /* ksession owns the keyboard. Sleep until BaseconReadLine
+             * finishes and BaseconInputStart wakes us. */
+            GKeyQueue.Blocked = TRUE;
+            TaskBlock();
+            continue;
+        }
+
+        /* Drain the queue into Basecon. */
         while (GRunning) {
             BaseconKeyEvent Ev;
             BOOL Have = FALSE;
@@ -1058,8 +1390,14 @@ STATIC VOID ConsoleThread(VOID) {
             }
             SpinLockReleaseIrq(&GKeyQueue.Lock, Flags);
 
-            if (!Have) break;
-            BaseconProcessKey(Ev.ScanCode, Ev.Ascii, Ev.Modifiers, Ev.Pressed);
+            if (Have) {
+                if (Ev.Pressed && Ev.Ascii >= 0x20 && Ev.Ascii <= 0x7E) {
+                    if (!GBasecon.InputMode) {
+                        StdIoWriteTo(StdIoGetDefaultStdin(), &Ev.Ascii, 1);
+                    }
+                }
+                BaseconProcessKey(Ev.ScanCode, Ev.Ascii, Ev.Modifiers, Ev.Pressed);
+            }
         }
 
         if (!GRunning) break;
@@ -1095,7 +1433,10 @@ STATIC VOID ConsoleOutThread(VOID) {
     GConsoleOutTask = GetCurrentTask();
 
     GConsoleOutObj = KObjFindByPath("\\Kernel\\Consoles\\Basecon");
+
+    COMLOG("[5] kconsoleout: obj=%p", GConsoleOutObj);
     if (!GConsoleOutObj) {
+	COMLOG("[5] !!! KOBJ NOT FOUND — this is the bug !!!");
         GdlLayer *L = BaseconLayer();
         if (L) {
             GdlFillRect(L, 0, 0, GdlGetWidth(), FONT_LINE_HEIGHT * 2,
@@ -1110,11 +1451,22 @@ STATIC VOID ConsoleOutThread(VOID) {
         TaskExit(0);
     }
 
+    /* NEW: rate-limit GdlPresent to ~60 Hz. Without this, every
+     * console write triggers a full-screen present, which makes
+     * scrolling output (e.g. `sysdev tree`) flicker visibly because
+     * BaseconScrollUpLocked marks the whole layer dirty. */
+    UINT32 Tpm = TimerTicksPerMs();
+    if (Tpm == 0) Tpm = 1;
+    UINT64 LastPresentMs = 0;
+
     while (GRunning) {
         BOOL DidSomething = FALSE;
 
         /* 1. Prompt pending: drain ring, then print prompt synchronously. */
         if (GBasecon.PromptPending) {
+            COMLOG("[kconsoleout] PromptPending=TRUE, InputMode=%d\n", 
+                              GBasecon.InputMode);
+
             for (;;) {
                 UINT32 Got = 0;
                 CHAR Buf[256];
@@ -1129,15 +1481,28 @@ STATIC VOID ConsoleOutThread(VOID) {
 
             UINTPTR Flags = SpinLockAcquireIrq(&GBasecon.Lock);
             if (GBasecon.PromptPending && GBasecon.InputMode) {
+		COMLOG("[6] drawing prompt: '%s' row=%u",
+         GBasecon.Prompt, GBasecon.Input.PromptRow);
+
                 if (GBasecon.CursorX != 0) {
         	    BaseconPutCharLocked('\n');
     		}
     		GBasecon.Input.PromptRow = GBasecon.CursorY;
-    		BaseconPutStringLocked(GBasecon.Prompt);
     		GBasecon.PromptPending = FALSE;
+    		BaseconPutStringLocked(GBasecon.Prompt);
+    		BaseconDrawCursor(TRUE);
+    		GBasecon.CursorBlinkOn = TRUE;
+    		GBasecon.CursorBlinkShow = TRUE;
     		DidSomething = TRUE;
+
+                COMLOG("[kconsoleout] Prompt drawn, cursor at (%d,%d)\n",
+                                  GBasecon.CursorX, GBasecon.CursorY);
             }
             SpinLockReleaseIrq(&GBasecon.Lock, Flags);
+
+	    GdlPresent(TRUE);
+	    LastPresentMs = TimerTicks() / Tpm;
+	    GNeedPresent = FALSE;
         }
 
         /* 2. Normal ring drain. */
@@ -1155,17 +1520,20 @@ STATIC VOID ConsoleOutThread(VOID) {
             if (Got < sizeof(Buf)) break;
         }
 
-        /* 3. Selection redraw. The mouse IRQ only set a flag;
-         *    do the actual redraw here in thread context. */
+        /* 3. Selection redraw. */
         if (ConsoleSelectionTakeRedrawFlag()) {
             BaseconRedrawFull();
             DidSomething = TRUE;
             GNeedPresent = TRUE;
         }
 
-        if (GNeedPresent || DidSomething) {
+        if (DidSomething) {
+            GNeedPresent = TRUE;
+        }
+        if (GNeedPresent) {
             GNeedPresent = FALSE;
-            GdlPresent(FALSE);
+            INT Rc = GdlPresent(FALSE);
+            (VOID)Rc;
         }
         TimerSleep(1);
     }
@@ -1209,6 +1577,14 @@ VOID BaseconStartConsoleThread(VOID) {
     GKeyQueue.Tail = 0;
     GKeyQueue.Blocked = FALSE;
     GNeedPresent = FALSE;
+
+    if (!GBaseconSubscribed) {
+        if (Ps2KeyboardSubscribe(KeyboardHandler, NULLPTR) == SUCCESS) {
+            GBaseconSubscribed = TRUE;
+        } else {
+            StdWarnPrintf("basecon: cannot subscribe to keyboard\n");
+        }
+    }
 
     if (!GConsoleTask) {
         INT Pid = TaskCreate(ConsoleThread, 1024 * 1024, "kconsole");
@@ -1279,4 +1655,110 @@ VOID BaseconShutdown(BOOL ClearScreen) {
 
 BOOL BaseconIsShutdown(VOID) {
     return !GRunning;
+}
+
+BOOL BaseconIsReadingLine(VOID) {
+    return GReadLineMode;
+}
+
+BOOL BaseconReadLineEx(CONST CHAR *Prompt, CHAR *Out, UINT32 MaxLen,
+                       UINT8 EchoMode) {
+    if (!Out || MaxLen == 0) return FALSE;
+    Out[0] = '\0';
+    if (!GBasecon.Initialized || !BaseconEnabled) return FALSE;
+
+    if (Prompt) BaseconPutString(Prompt);
+
+    GReadLineMode = TRUE;
+    GReadLineDone = FALSE;
+    GReadLineTask = GetCurrentTask();
+
+    UINT32 Len = 0;
+
+    for (;;) {
+        BaseconKeyEvent Ev;
+
+        UINTPTR Flags = SpinLockAcquireIrq(&GKeyQueue.Lock);
+        BOOL Have = (GKeyQueue.Head != GKeyQueue.Tail);
+        if (Have) {
+            Ev = GKeyQueue.Events[GKeyQueue.Tail];
+            GKeyQueue.Tail = (GKeyQueue.Tail + 1) % BASECON_KEY_QUEUE_SIZE;
+        } else {
+            GKeyQueue.Blocked = TRUE;
+        }
+        SpinLockReleaseIrq(&GKeyQueue.Lock, Flags);
+
+        if (!Have) {
+            GReadLineTask = GetCurrentTask();
+            TaskBlock();
+            if (!GRunning) {
+                GReadLineMode = FALSE;
+                GReadLineTask = NULLPTR;
+                if (GConsoleTask) TaskWakeup(GConsoleTask);
+                return FALSE;
+            }
+            continue;
+        }
+
+        if (!Ev.Pressed) continue;
+
+        UINT8 Sc = Ev.ScanCode;
+        CHAR  A  = Ev.Ascii;
+
+        /* Enter */
+        if (Sc == 0x1C) {
+            BaseconPutChar('\n');          /* always: end of line */
+            Out[Len] = '\0';
+            GReadLineMode = FALSE;
+            GReadLineTask = NULLPTR;
+            if (GConsoleTask) TaskWakeup(GConsoleTask);
+            return TRUE;
+        }
+
+        /* Backspace */
+        if (Sc == 0x0E) {
+            if (Len > 0) {
+                Len--;
+                if (EchoMode == BASECON_ECHO_YES) {
+                    BaseconPutString("\b \b");
+                } else if (EchoMode == BASECON_ECHO_STAR) {
+                    BaseconPutString("\b \b");
+                }
+                /* ECHO_NONE: still erase one * from the screen? */
+                /* We printed '*' for each char, so erase it. */
+                /* Actually: in ECHO_NONE we print nothing, so nothing
+                 * to erase. In ECHO_STAR we printed '*', so erase. */
+            }
+            continue;
+        }
+
+        /* Escape / Ctrl+C — abort */
+        if (Sc == 0x01) {
+            GReadLineMode = FALSE;
+            GReadLineTask = NULLPTR;
+            if (GConsoleTask) TaskWakeup(GConsoleTask);
+            return FALSE;
+        }
+
+        /* Printable ASCII */
+        if (A >= 0x20 && A <= 0x7E) {
+            if (Len + 1 >= MaxLen) continue;
+            Out[Len++] = A;
+
+            if (EchoMode == BASECON_ECHO_YES) {
+                CHAR Buf[2] = { A, '\0' };
+                BaseconPutString(Buf);
+            } else if (EchoMode == BASECON_ECHO_STAR) {
+                CHAR Buf[2] = { '*', '\0' };
+                BaseconPutString(Buf);
+            }
+            /* ECHO_NONE: print nothing */
+        }
+    }
+}
+
+BOOL BaseconReadLine(CONST CHAR *Prompt, CHAR *Out,
+                                   UINT32 MaxLen, BOOL Echo) {
+    return BaseconReadLineEx(Prompt, Out, MaxLen,
+                             Echo ? BASECON_ECHO_YES : BASECON_ECHO_NONE);
 }

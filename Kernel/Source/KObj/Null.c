@@ -12,7 +12,7 @@ STATIC INT NullReadOp(KObj *Obj, UINT64 Off, VOID *Buf, UINT32 Size, UINT32 *Rea
     return SUCCESS;
 }
 
-STATIC INT NullWriteOp(KObj *Obj, UINT64 Off, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+STATIC INT NullWriteOp(KObj *Obj, UINT64 Off, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     (VOID)Obj; (VOID)Off; (VOID)Buf;
     *Written = Size;
     return SUCCESS;

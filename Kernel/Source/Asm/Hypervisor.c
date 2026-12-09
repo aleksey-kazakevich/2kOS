@@ -65,7 +65,7 @@ VOID HypervisorDetect(VOID) {
     }
 }
 
-const HypervisorInfo *HypervisorGet(VOID) {
+CONST HypervisorInfo *HypervisorGet(VOID) {
     if (!GHyperDetected) HypervisorDetect();
     return &GHyper;
 }
@@ -78,7 +78,7 @@ BOOL HypervisorIs(HypervisorKind K) {
     return HypervisorGetKind() == K;
 }
 
-const CHAR *HypervisorKindName(HypervisorKind K) {
+CONST CHAR *HypervisorKindName(HypervisorKind K) {
     switch (K) {
     case HYPERVISOR_NONE:         return "none (bare metal)";
     case HYPERVISOR_QEMU_TCG:     return "QEMU (TCG)";

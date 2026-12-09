@@ -15,9 +15,9 @@
 // ============================================================================
 
 STATIC CpuInfo GCpuInfo = {0};
-STATIC const CpuBackend *GBackends[8] = {0};
+STATIC CONST CpuBackend *GBackends[8] = {0};
 STATIC UINT32 GBackendCount = 0;
-STATIC const CpuBackend *GActiveBackend = NULLPTR;
+STATIC CONST CpuBackend *GActiveBackend = NULLPTR;
 
 // ============================================================================
 // CPUID helper
@@ -42,12 +42,12 @@ STATIC VOID ReadVendorString(CHAR *Out, UINT32 OutSize) {
 // Backend registry
 // ============================================================================
 
-VOID CpuRegisterBackend(const CpuBackend *B) {
+VOID CpuRegisterBackend(CONST CpuBackend *B) {
     if (!B || GBackendCount >= 8) return;
     GBackends[GBackendCount++] = B;
 }
 
-STATIC const CpuBackend *FindBackend(const CHAR *VendorStr) {
+STATIC CONST CpuBackend *FindBackend(CONST CHAR *VendorStr) {
     for (UINT32 I = 0; I < GBackendCount; I++) {
         if (StrCmp(GBackends[I]->VendorString, VendorStr) == 0)
             return GBackends[I];
@@ -181,9 +181,9 @@ INT CpuInit(VOID) {
 // ============================================================================
 
 CpuInfo *CpuGet(VOID) { return &GCpuInfo; }
-const CpuBackend *CpuGetBackend(VOID) { return GActiveBackend; }
+CONST CpuBackend *CpuGetBackend(VOID) { return GActiveBackend; }
 
-const CHAR *CpuVendorName(CpuVendor V) {
+CONST CHAR *CpuVendorName(CpuVendor V) {
     switch (V) {
         case CPU_VENDOR_INTEL:   return "Intel";
         case CPU_VENDOR_AMD:     return "AMD";
@@ -235,7 +235,7 @@ VOID CpuEnumerateCores(CpuInfo *Info) {
     UINT32 AcpiCount = AcpiGetProcessorCount();
     if (AcpiCount > 0) {
         for (UINT32 I = 0; I < AcpiCount && Info->CoreCount < CPU_MAX_CORES; I++) {
-            const AcpiProcessor *Proc = AcpiGetProcessor(I);
+            CONST AcpiProcessor *Proc = AcpiGetProcessor(I);
             if (!Proc) continue;
 
             CpuCoreInfo *C = &Info->Cores[Info->CoreCount++];

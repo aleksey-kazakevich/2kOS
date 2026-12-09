@@ -19,8 +19,8 @@ STATIC VOID CmdUnmountPrintHelp(VOID) {
     StdOutPrintf("\n");
 }
 
-INT CmdUnmountHandler(INT ArgC, const CHAR *ArgV[]) {
-    const CHAR *DiskName;
+INT CmdUnmountHandler(INT ArgC, CONST CHAR *ArgV[]) {
+    CONST CHAR *DiskName;
     Disk *D;
     CHAR MountedList[256];
     INT Result;

@@ -1,9 +1,11 @@
+#include <Security/Session.h>
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Time/Timer.h>
 #include <Scheduler.h>
 #include <Lib/StdIo.h>
 #include <Io/StdErr.h>
+#include <Basecon.h>
 #include <Return.h>
 #include <Fs/Vfs.h>
 #include <Cmd.h>
@@ -21,13 +23,13 @@ STATIC VOID CmdStripNewline(CHAR *Str) {
     }
 }
 
-STATIC INT CmdParseArguments(const CHAR *CmdLine, const CHAR **ArgV, INT MaxArgs) {
+STATIC INT CmdParseArguments(CONST CHAR *CmdLine, CONST CHAR **ArgV, INT MaxArgs) {
     if (!CmdLine || !ArgV || MaxArgs < 1) return -1;
     
     INT ArgC = 0;
-    const CHAR *Pos = CmdLine;
+    CONST CHAR *Pos = CmdLine;
     BOOL InArg = FALSE;
-    const CHAR *ArgStart = NULLPTR;
+    CONST CHAR *ArgStart = NULLPTR;
     
     while (*Pos && ArgC < MaxArgs) {
         if (*Pos == ' ' || *Pos == '\t') {
@@ -63,13 +65,13 @@ STATIC INT CmdParseArguments(const CHAR *CmdLine, const CHAR **ArgV, INT MaxArgs
     return ArgC;
 }
 
-STATIC VOID CmdFreeArguments(INT ArgC, const CHAR **ArgV) {
+STATIC VOID CmdFreeArguments(INT ArgC, CONST CHAR **ArgV) {
     for (INT I = 0; I < ArgC; I++) {
         MemoryFree((VOID*)ArgV[I]);
     }
 }
 
-STATIC INT CmdRegisterInternal(const CHAR *Name, const CHAR *Description, CmdHandler Handler) {
+STATIC INT CmdRegisterInternal(CONST CHAR *Name, CONST CHAR *Description, CmdHandler Handler) {
     if (!Name || !Handler) RETURN(NO_OBJECT);
     if (CmdFind(Name)) RETURN(ALREADY_EXISTS);
     
@@ -95,12 +97,12 @@ VOID CmdInit(VOID) {
     GInitialized = TRUE;
 }
 
-INT CmdRegisterBuiltin(const CHAR *Name, const CHAR *Description, CmdHandler Handler) {
+INT CmdRegisterBuiltin(CONST CHAR *Name, CONST CHAR *Description, CmdHandler Handler) {
     if (!GInitialized) return NO_OBJECT;
     return CmdRegisterInternal(Name, Description, Handler);
 }
 
-INT CmdUnregisterBuiltin(const CHAR *Name) {
+INT CmdUnregisterBuiltin(CONST CHAR *Name) {
     if (!GInitialized || !Name) RETURN(NO_OBJECT);
     
     ListHead *Pos, *Next;
@@ -117,7 +119,7 @@ INT CmdUnregisterBuiltin(const CHAR *Name) {
     RETURN(NOT_FOUND);
 }
 
-CmdCommand* CmdFind(const CHAR *Name) {
+CmdCommand* CmdFind(CONST CHAR *Name) {
     if (!GInitialized || !Name) return NULLPTR;
     
     ListHead *Pos;
@@ -131,7 +133,7 @@ CmdCommand* CmdFind(const CHAR *Name) {
     return NULLPTR;
 }
 
-INT CmdExecuteParts(INT ArgC, const CHAR *ArgV[]) {
+INT CmdExecuteParts(INT ArgC, CONST CHAR *ArgV[]) {
     if (!GInitialized || !ArgV || ArgC <= 0) RETURN(NO_OBJECT);
 
     /* Builtin command? */
@@ -156,7 +158,7 @@ INT CmdExecuteParts(INT ArgC, const CHAR *ArgV[]) {
         RETURN(NOT_FOUND);
     }
 
-    const CHAR *RunArgV[16];
+    CONST CHAR *RunArgV[16];
     INT RunArgC = 0;
     RunArgV[RunArgC++] = "run";
     RunArgV[RunArgC++] = ElfPath;
@@ -167,7 +169,7 @@ INT CmdExecuteParts(INT ArgC, const CHAR *ArgV[]) {
     return Run->Handler(RunArgC, RunArgV);
 }
 
-INT CmdExecute(const CHAR *CmdLine) {
+INT CmdExecute(CONST CHAR *CmdLine) {
     if (!GInitialized || !CmdLine) RETURN(NO_OBJECT);
     if (!CmdLine[0]) RETURN(SUCCESS);
 
@@ -176,7 +178,7 @@ INT CmdExecute(const CHAR *CmdLine) {
     Buffer[sizeof(Buffer) - 1] = '\0';
     CmdStripNewline(Buffer);
 
-    const CHAR *ArgV[16];
+    CONST CHAR *ArgV[16];
     INT ArgC = CmdParseArguments(Buffer, ArgV, 16);
     if (ArgC <= 0) RETURN(INCORRECT_VALUE);
 
@@ -199,10 +201,23 @@ UINT32 CmdGetCount(VOID) {
     return GCmdCount;
 }
 
-VOID CmdBaseconHandler(const CHAR *Input, VOID *UserData) {
+VOID CmdBaseconHandler(CONST CHAR *Input, VOID *UserData) {
     (VOID)UserData;
-    
-    if (!Input || !Input[0]) return;
-    
+
+    if (!Input || !Input[0]) {
+        /* Empty line — just re-arm the prompt. */
+        BaseconInputStart();
+        return;
+    }
+
+    if (StrCaseCmp(Input, "exit") == 0 ||
+        StrCaseCmp(Input, "logout") == 0) {
+        /* Let ksession pick this up. Do NOT call BaseconInputStart. */
+        SessionRequestLogout();
+        return;
+    }
+
     CmdExecute(Input);
+
+    BaseconInputStart();
 }

@@ -3,4 +3,4 @@
 #include <Cmd.h>
 
 INT CmdLsRegister(VOID);
-INT CmdLsHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdLsHandler(INT ArgC, CONST CHAR *ArgV[]);

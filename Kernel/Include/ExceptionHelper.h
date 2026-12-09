@@ -16,7 +16,7 @@ STATIC INLINE BOOL ExceptionFromUser(InterruptFrame *Frame) {
 
 // Trying to kill the current task if it is from a user
 // Returns TRUE if the task is killed, FALSE if it is a kernel
-STATIC INLINE BOOL TryKillCurrentTask(InterruptFrame *Frame, const CHAR *Reason) {
+STATIC INLINE BOOL TryKillCurrentTask(InterruptFrame *Frame, CONST CHAR *Reason) {
     if (!Frame) return FALSE;
     
     // If the exception is from the kernel - we don’t kill it, you need to panic

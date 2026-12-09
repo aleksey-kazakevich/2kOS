@@ -32,13 +32,13 @@ STATIC VOID CmdRamDiskHelp(VOID) {
 // create
 // ============================================================================
 
-STATIC INT CmdRamDiskCreate(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdRamDiskCreate(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("Usage: ramdisk create <name> <size_mb>\n");
         return INCORRECT_VALUE;
     }
 
-    const CHAR *Name = ArgV[2];
+    CONST CHAR *Name = ArgV[2];
     INT SizeMB = AToI(ArgV[3]);
 
     if (SizeMB <= 0) {
@@ -71,13 +71,13 @@ STATIC INT CmdRamDiskCreate(INT ArgC, const CHAR *ArgV[]) {
 // destroy
 // ============================================================================
 
-STATIC INT CmdRamDiskDestroy(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdRamDiskDestroy(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: ramdisk destroy <name>\n");
         return INCORRECT_VALUE;
     }
 
-    const CHAR *Name = ArgV[2];
+    CONST CHAR *Name = ArgV[2];
 
     Disk *D = DiskMgrFindDisk(Name);
     if (!D) {
@@ -148,13 +148,13 @@ STATIC INT CmdRamDiskList(VOID) {
 // Handler
 // ============================================================================
 
-INT CmdRamDiskHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdRamDiskHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         CmdRamDiskHelp();
         return INCORRECT_VALUE;
     }
 
-    const CHAR *Sub = ArgV[1];
+    CONST CHAR *Sub = ArgV[1];
 
     if (StrCmp(Sub, "create") == 0) {
         return CmdRamDiskCreate(ArgC, ArgV);

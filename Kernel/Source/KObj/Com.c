@@ -24,12 +24,12 @@ STATIC INT ComKObjReadOp(KObj *Obj, UINT64 Off, VOID *Buf, UINT32 Size, UINT32 *
     return SUCCESS;
 }
 
-STATIC INT ComKObjWriteOp(KObj *Obj, UINT64 Off, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+STATIC INT ComKObjWriteOp(KObj *Obj, UINT64 Off, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     (VOID)Off;
     if (!Obj || !Obj->Private || !Buf || !Written) return INCORRECT_VALUE;
 
     ComDevice *Dev = (ComDevice*)Obj->Private;
-    const UINT8 *In = (const UINT8*)Buf;
+    CONST UINT8 *In = (CONST UINT8*)Buf;
 
     for (UINT32 I = 0; I < Size; I++) {
         if (In[I] == '\n') ComPutChar(Dev, '\r');

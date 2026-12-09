@@ -44,8 +44,8 @@ STATIC INT TestRng(VOID) {
     return CRYPTO_ERR_HARDWARE_FAIL;
 }
 
-STATIC const struct {
-    const CHAR *Name;
+STATIC CONST struct {
+    CONST CHAR *Name;
     INT (*Test)(VOID);
 } Tests[] = {
     {"ChaCha20", TestChaCha20},

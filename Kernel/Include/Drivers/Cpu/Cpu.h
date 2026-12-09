@@ -112,17 +112,17 @@ typedef struct {
 // ============================================================================
 
 typedef struct CpuBackend {
-    const CHAR *VendorString;                    // "GenuineIntel", "AuthenticAMD", etc.
+    CONST CHAR *VendorString;                    // "GenuineIntel", "AuthenticAMD", etc.
 
     // Initialization: fill in CpuInfo (version, features, topology, cache, brand).
     INT  (*Init)(CpuInfo *Info);
 
     // Optional features. There may be NULLPTRs.
-    UINT32 (*GetFrequencyKhz)(const CpuInfo *Info);   // current frequency
-    UINT32 (*GetTemperatureC)(const CpuInfo *Info);   // temperature
-    UINT32 (*GetTdpWatts)(const CpuInfo *Info);
-    BOOL   (*HasVmx)(const CpuInfo *Info);
-    BOOL   (*HasTurboBoost)(const CpuInfo *Info);
+    UINT32 (*GetFrequencyKhz)(CONST CpuInfo *Info);   // current frequency
+    UINT32 (*GetTemperatureC)(CONST CpuInfo *Info);   // temperature
+    UINT32 (*GetTdpWatts)(CONST CpuInfo *Info);
+    BOOL   (*HasVmx)(CONST CpuInfo *Info);
+    BOOL   (*HasTurboBoost)(CONST CpuInfo *Info);
 } CpuBackend;
 
 // ============================================================================
@@ -132,9 +132,9 @@ typedef struct CpuBackend {
 INT       CpuInit(VOID);
 VOID      CpuRegisterAllBackends(VOID);
 CpuInfo  *CpuGet(VOID);
-const CpuBackend *CpuGetBackend(VOID);
+CONST CpuBackend *CpuGetBackend(VOID);
 
-const CHAR *CpuVendorName(CpuVendor V);
+CONST CHAR *CpuVendorName(CpuVendor V);
 
 // Universal getters (pulling the backend):
 UINT32 CpuGetFrequencyKhz(VOID);
@@ -158,6 +158,6 @@ STATIC INLINE BOOL CpuHasEbx7(UINT32 Bit) {
 }
 
 // Backend registration (called from CPUIntel.c / CpuAmd.c at the start)
-VOID CpuRegisterBackend(const CpuBackend *Backend);
+VOID CpuRegisterBackend(CONST CpuBackend *Backend);
 
 VOID CpuEnumerateCores(CpuInfo *Info);

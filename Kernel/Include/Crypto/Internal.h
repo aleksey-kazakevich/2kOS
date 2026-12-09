@@ -12,7 +12,7 @@
 // Little/Big Endian conversion
 STATIC INLINE UINT32 CryptoCpuToBe32(UINT32 X) {
     #ifdef __x86_64__
-    asm volatile ("bswap %0" : "+r"(X));
+    asm VOLATILE ("bswap %0" : "+r"(X));
     #endif
     return X;
 }
@@ -23,14 +23,14 @@ STATIC INLINE UINT32 CryptoCpuToLe32(UINT32 X) {
 
 STATIC INLINE UINT32 CryptoBe32ToCpu(UINT32 X) {
     #ifdef __x86_64__
-    asm volatile ("bswap %0" : "+r"(X));
+    asm VOLATILE ("bswap %0" : "+r"(X));
     #endif
     return X;
 }
 
 STATIC INLINE UINT64 CryptoCpuToBe64(UINT64 X) {
     #ifdef __x86_64__
-    asm volatile ("bswap %0" : "+r"(X));
+    asm VOLATILE ("bswap %0" : "+r"(X));
     #endif
     return X;
 }

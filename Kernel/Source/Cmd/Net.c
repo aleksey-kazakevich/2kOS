@@ -28,7 +28,7 @@ STATIC VOID NetPrintInterfaceHeader(VOID) {
                  "-----------------");
 }
 
-STATIC const CHAR *NetTypeName(NetworkDeviceType Type) {
+STATIC CONST CHAR *NetTypeName(NetworkDeviceType Type) {
     switch (Type) {
     case NETWORK_TYPE_ETHERNET:  return "eth";
     case NETWORK_TYPE_LOOPBACK:  return "lo";
@@ -80,7 +80,7 @@ STATIC VOID NetPrintOneInterface(NetworkDevice *Dev) {
  * ============================================================================
  */
 
-STATIC INT NetCmdIfConfig(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdIfConfig(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC >= 1) {
         NetworkDevice *Dev = NetworkGetDeviceByName(ArgV[0]);
         if (!Dev) {
@@ -117,7 +117,7 @@ STATIC INT NetCmdIfConfig(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdIfUp(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdIfUp(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 1) {
         StdErrPrintf("usage: net up <iface>\n");
         return -1;
@@ -143,7 +143,7 @@ STATIC INT NetCmdIfUp(INT ArgC, const CHAR *ArgV[]) {
     return 0;
 }
 
-STATIC INT NetCmdIfDown(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdIfDown(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 1) {
         StdErrPrintf("usage: net down <iface>\n");
         return -1;
@@ -171,7 +171,7 @@ STATIC INT NetCmdIfDown(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdIfSet(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdIfSet(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("usage: net set <iface> <ip> <mask> <gw>\n");
         return -1;
@@ -223,7 +223,7 @@ STATIC INT NetCmdIfSet(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdRoute(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdRoute(INT ArgC, CONST CHAR *ArgV[]) {
     (VOID)ArgC;
     (VOID)ArgV;
 
@@ -266,7 +266,7 @@ STATIC INT NetCmdRoute(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdArp(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdArp(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC >= 1 && StrCmp(ArgV[0], "add") == 0) {
         if (ArgC < 3) {
             StdErrPrintf("usage: net arp add <ip> <mac>\n");
@@ -316,7 +316,7 @@ STATIC INT NetCmdArp(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdPing(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdPing(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 1) {
         StdErrPrintf("usage: net ping <ip> [count]\n");
         return -1;
@@ -362,7 +362,7 @@ STATIC VOID NetUdpReplyHandler(NetworkBuf *Buf, UINT32 SrcAddr,
     if (Buf) NetworkFreeBuf(Buf);
 }
 
-STATIC INT NetCmdUdp(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdUdp(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         StdErrPrintf("usage: net udp <ip> <port> [payload]\n");
         return -1;
@@ -379,8 +379,8 @@ STATIC INT NetCmdUdp(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    static const CHAR DefaultPayload[] = "hello from 2kOS";
-    const CHAR *Payload = (ArgC >= 3) ? ArgV[2] : DefaultPayload;
+    static CONST CHAR DefaultPayload[] = "hello from 2kOS";
+    CONST CHAR *Payload = (ArgC >= 3) ? ArgV[2] : DefaultPayload;
     UINT32 PayloadLen = (UINT32)StrLen(Payload);
 
     /* Local port 9999, only used by this diagnostic command. */
@@ -413,7 +413,7 @@ STATIC INT NetCmdUdp(INT ArgC, const CHAR *ArgV[]) {
  * ============================================================================
  */
 
-STATIC INT NetCmdDns(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdDns(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 1) {
         StdErrPrintf("usage: net dns <name>\n");
         return -1;
@@ -448,7 +448,7 @@ STATIC VOID NetDhcpCallback(DhcpClient *C, BOOL Success) {
     }
 }
 
-STATIC INT NetCmdDhcp(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT NetCmdDhcp(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC >= 1) {
         NetworkDevice *Dev = NetworkGetDeviceByName(ArgV[0]);
         if (!Dev) {
@@ -513,12 +513,12 @@ STATIC VOID NetCmdHelp(VOID) {
  * ============================================================================
  */
 
-INT CmdNetHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdNetHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         return NetCmdIfConfig(0, NULLPTR);
     }
 
-    const CHAR *Sub = ArgV[1];
+    CONST CHAR *Sub = ArgV[1];
 
     if (StrCmp(Sub, "ifconfig") == 0) {
         return NetCmdIfConfig(ArgC - 2, &ArgV[2]);

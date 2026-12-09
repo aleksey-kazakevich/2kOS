@@ -122,8 +122,8 @@ VOID ICmpPingCancel(VOID);
  */
 VOID ICmpTick(VOID);
 
-const CHAR *ICmpTypeString(UINT8 Type);
-const CHAR *ICmpCodeString(UINT8 Type, UINT8 Code);
+CONST CHAR *ICmpTypeString(UINT8 Type);
+CONST CHAR *ICmpCodeString(UINT8 Type, UINT8 Code);
 
 /* Internet checksum, identical to the one in IPv4. */
 UINT16 ICmpChecksum(UINT16 *Data, UINT32 Len);

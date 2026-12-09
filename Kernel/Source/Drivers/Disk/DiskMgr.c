@@ -14,6 +14,7 @@
 #include <Fs/Fat32.h>
 #include <Fs/Exfat.h>
 #include <Asm/Cpu.h>
+#include <CmdLine.h>
 #include <Fs/Vfs.h>
 #include <Return.h>
 
@@ -47,7 +48,7 @@ STATIC BOOL Rdrand64(UINT64 *Out) {
     UINT8 Ok = 0;
     UINT64 Val = 0;
     for (INT I = 0; I < 10; I++) {
-        asm volatile ("rdrand %0; setc %1"
+        asm VOLATILE ("rdrand %0; setc %1"
                       : "=r"(Val), "=qm"(Ok));
         if (Ok) { *Out = Val; return TRUE; }
     }
@@ -83,7 +84,7 @@ STATIC VOID GptRngSeed(VOID) {
     Seed ^= ReadTimeStampCounter();
 
     UINT64 Rsp;
-    asm volatile ("mov %%rsp, %0" : "=r"(Rsp));
+    asm VOLATILE ("mov %%rsp, %0" : "=r"(Rsp));
     Seed ^= Rsp;
 
     Seed ^= (UINT64)(UINTPTR)&GDiskList;
@@ -119,7 +120,7 @@ STATIC UINT32 GptRand32(VOID) {
  * Strings
  * ============================================================================ */
 
-const CHAR* DiskTypeToString(DiskType Type) {
+CONST CHAR* DiskTypeToString(DiskType Type) {
     switch (Type) {
         case DISK_TYPE_PATA:    return "IDE";
         case DISK_TYPE_SATA:    return "SATA";
@@ -131,7 +132,7 @@ const CHAR* DiskTypeToString(DiskType Type) {
     }
 }
 
-const CHAR* PartitionTypeToString(PartitionType Type) {
+CONST CHAR* PartitionTypeToString(PartitionType Type) {
     switch (Type) {
         case PARTITION_TYPE_FAT32:       return "FAT32";
         case PARTITION_TYPE_FAT16:       return "FAT16";
@@ -147,7 +148,7 @@ const CHAR* PartitionTypeToString(PartitionType Type) {
     }
 }
 
-const CHAR* PartitionIdToString(UINT8 Id) {
+CONST CHAR* PartitionIdToString(UINT8 Id) {
     switch (Id) {
         case 0x00: return "Empty";
         case 0x01: return "FAT12";
@@ -169,7 +170,7 @@ const CHAR* PartitionIdToString(UINT8 Id) {
     }
 }
 
-const CHAR* DiskPartSchemeToString(DiskPartScheme Scheme) {
+CONST CHAR* DiskPartSchemeToString(DiskPartScheme Scheme) {
     switch (Scheme) {
         case DISK_PART_SCHEME_MBR: return "MBR";
         case DISK_PART_SCHEME_GPT: return "GPT";
@@ -178,7 +179,7 @@ const CHAR* DiskPartSchemeToString(DiskPartScheme Scheme) {
 }
 
 VOID DiskMakeName(Disk *Disk) {
-    const CHAR *TypeStr = DiskTypeToString(Disk->Type);
+    CONST CHAR *TypeStr = DiskTypeToString(Disk->Type);
     SnPrintf(Disk->Name, sizeof(Disk->Name), "%s%u", TypeStr, Disk->Index);
 }
 
@@ -223,7 +224,7 @@ STATIC VOID DiskClearPartitionsLocked(Disk *Disk) {
  * Search — under GDiskLock
  * ============================================================================ */
 
-STATIC Disk* DiskMgrFindDiskLocked(const CHAR *Name) {
+STATIC Disk* DiskMgrFindDiskLocked(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
 
     ListHead *Pos;
@@ -235,7 +236,7 @@ STATIC Disk* DiskMgrFindDiskLocked(const CHAR *Name) {
     return NULLPTR;
 }
 
-Disk* DiskMgrFindDisk(const CHAR *Name) {
+Disk* DiskMgrFindDisk(CONST CHAR *Name) {
     if (!GInitialized || !Name) return NULLPTR;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GDiskLock);
@@ -244,14 +245,14 @@ Disk* DiskMgrFindDisk(const CHAR *Name) {
     return D;
 }
 
-Partition* DiskMgrFindPartition(const CHAR *Name) {
+Partition* DiskMgrFindPartition(CONST CHAR *Name) {
     if (!GInitialized || !Name) return NULLPTR;
 
     CHAR DiskName[32];
     UINT32 PartIndex = 0;
     BOOL HasPart = FALSE;
 
-    const CHAR *Colon = StrChr(Name, ':');
+    CONST CHAR *Colon = StrChr(Name, ':');
     if (Colon) {
         USIZE DiskLen = (USIZE)(Colon - Name);
         if (DiskLen >= sizeof(DiskName)) DiskLen = sizeof(DiskName) - 1;
@@ -260,7 +261,7 @@ Partition* DiskMgrFindPartition(const CHAR *Name) {
         PartIndex = (UINT32)AToI(Colon + 1);
         HasPart = TRUE;
     } else {
-        const CHAR *P = StrrChr(Name, 'p');
+        CONST CHAR *P = StrrChr(Name, 'p');
         if (P && P != Name && (P[1] >= '0' && P[1] <= '9')) {
             USIZE DiskLen = (USIZE)(P - Name);
             if (DiskLen >= sizeof(DiskName)) DiskLen = sizeof(DiskName) - 1;
@@ -390,7 +391,7 @@ Partition* DiskMgrGetLogical(Disk *Disk, UINT32 Index) {
  * Read/write — they use a PCache that is already protected
  * ============================================================================ */
 
-INT DiskMgrRead(const CHAR *Name, UINT64 Lba, UINT32 Count, VOID *Buffer) {
+INT DiskMgrRead(CONST CHAR *Name, UINT64 Lba, UINT32 Count, VOID *Buffer) {
     Partition *Part = DiskMgrFindPartition(Name);
     if (Part) return PartitionRead(Part, Lba, Count, Buffer);
 
@@ -399,7 +400,7 @@ INT DiskMgrRead(const CHAR *Name, UINT64 Lba, UINT32 Count, VOID *Buffer) {
     return PCacheRead(Disk, Lba, Count, Buffer);
 }
 
-INT DiskMgrWrite(const CHAR *Name, UINT64 Lba, UINT32 Count, const VOID *Buffer) {
+INT DiskMgrWrite(CONST CHAR *Name, UINT64 Lba, UINT32 Count, CONST VOID *Buffer) {
     Partition *Part = DiskMgrFindPartition(Name);
     if (Part) return PartitionWrite(Part, Lba, Count, Buffer);
 
@@ -414,7 +415,7 @@ INT PartitionRead(Partition *Part, UINT64 Offset, UINT32 Count, VOID *Buffer) {
     return PCacheRead(Part->ParentDisk, Part->StartLba + Offset, Count, Buffer);
 }
 
-INT PartitionWrite(Partition *Part, UINT64 Offset, UINT32 Count, const VOID *Buffer) {
+INT PartitionWrite(Partition *Part, UINT64 Offset, UINT32 Count, CONST VOID *Buffer) {
     if (!Part || !Part->ParentDisk || !Part->ParentDisk->Write) RETURN(NO_OBJECT);
     if (Offset + Count > Part->SectorCount) RETURN(INCORRECT_VALUE);
     return PCacheWrite(Part->ParentDisk, Part->StartLba + Offset, Count, Buffer);
@@ -617,38 +618,38 @@ typedef struct ATTRIBUTE(packed) {
 
 _Static_assert(sizeof(GptEntry) == 128, "GPT entry must be 128 bytes");
 
-STATIC const GUID GGptTypeEfiSystem = {
+STATIC CONST GUID GGptTypeEfiSystem = {
     0xC12A7328, 0xF81F, 0x11D2,
     {0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B}
 };
 
-STATIC const GUID GGptTypeMsBasicData = {
+STATIC CONST GUID GGptTypeMsBasicData = {
     0xEBD0A0A2, 0xB9E5, 0x4433,
     {0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7}
 };
 
-STATIC const GUID GGptTypeMsReserved = {
+STATIC CONST GUID GGptTypeMsReserved = {
     0xE3C9E316, 0x0B5C, 0x4DB8,
     {0x81, 0x7D, 0xF9, 0x2D, 0xF0, 0x02, 0x15, 0xAE}
 };
 
-STATIC const GUID GGptTypeLinuxFilesystem = {
+STATIC CONST GUID GGptTypeLinuxFilesystem = {
     0x0FC63DAF, 0x8483, 0x4772,
     {0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4}
 };
 
-STATIC const GUID GGptTypeLinuxSwap = {
+STATIC CONST GUID GGptTypeLinuxSwap = {
     0x0657FD6D, 0xA4AB, 0x43C4,
     {0x84, 0xE5, 0x09, 0x33, 0xC3, 0x4B, 0x4F, 0x4E}
 };
 
-STATIC BOOL GuidIsZero(const GUID *G) {
+STATIC BOOL GuidIsZero(CONST GUID *G) {
     if (G->Data1 || G->Data2 || G->Data3) return FALSE;
     for (INT I = 0; I < 8; I++) if (G->Data4[I]) return FALSE;
     return TRUE;
 }
 
-STATIC BOOL GuidEq(const GUID *A, const GUID *B) {
+STATIC BOOL GuidEq(CONST GUID *A, CONST GUID *B) {
     if (A->Data1 != B->Data1 || A->Data2 != B->Data2 ||
         A->Data3 != B->Data3) return FALSE;
     for (INT I = 0; I < 8; I++) {
@@ -657,7 +658,7 @@ STATIC BOOL GuidEq(const GUID *A, const GUID *B) {
     return TRUE;
 }
 
-STATIC VOID GuidCopy(GUID *Dst, const GUID *Src) {
+STATIC VOID GuidCopy(GUID *Dst, CONST GUID *Src) {
     MemCpy(Dst, Src, sizeof(GUID));
 }
 
@@ -679,7 +680,7 @@ STATIC VOID GptGenerateGuidLocked(GUID *Out) {
     Out->Data4[0] = (UINT8)((Out->Data4[0] & 0x3F) | 0x80);
 }
 
-STATIC VOID GptNameToAscii(const CHAR *Utf16, INT Utf16Bytes,
+STATIC VOID GptNameToAscii(CONST CHAR *Utf16, INT Utf16Bytes,
                             CHAR *Out, INT OutMax) {
     INT OutPos = 0;
     for (INT I = 0; I + 1 < Utf16Bytes && OutPos < OutMax - 1; I += 2) {
@@ -690,7 +691,7 @@ STATIC VOID GptNameToAscii(const CHAR *Utf16, INT Utf16Bytes,
     Out[OutPos] = '\0';
 }
 
-STATIC VOID GptNameFromAscii(const CHAR *Ascii, CHAR *Out, INT OutBytes) {
+STATIC VOID GptNameFromAscii(CONST CHAR *Ascii, CHAR *Out, INT OutBytes) {
     MemSet(Out, 0, (USIZE)OutBytes);
     if (!Ascii) return;
     INT I = 0;
@@ -700,7 +701,7 @@ STATIC VOID GptNameFromAscii(const CHAR *Ascii, CHAR *Out, INT OutBytes) {
     }
 }
 
-STATIC PartitionType GptTypeToPartitionType(const GUID *G) {
+STATIC PartitionType GptTypeToPartitionType(CONST GUID *G) {
     if (GuidIsZero(G)) return PARTITION_TYPE_FREE;
     if (GuidEq(G, &GGptTypeEfiSystem))       return PARTITION_TYPE_EFI_SYSTEM;
     if (GuidEq(G, &GGptTypeLinuxSwap))       return PARTITION_TYPE_LINUX_SWAP;
@@ -710,7 +711,7 @@ STATIC PartitionType GptTypeToPartitionType(const GUID *G) {
     return PARTITION_TYPE_UNKNOWN;
 }
 
-STATIC const GUID *PartitionTypeToGptGuid(PartitionType Type) {
+STATIC CONST GUID *PartitionTypeToGptGuid(PartitionType Type) {
     switch (Type) {
         case PARTITION_TYPE_EFI_SYSTEM:  return &GGptTypeEfiSystem;
         case PARTITION_TYPE_LINUX_SWAP:  return &GGptTypeLinuxSwap;
@@ -736,7 +737,7 @@ STATIC UINT8 PartitionTypeToSynthId(PartitionType Type) {
     }
 }
 
-STATIC UINT32 Crc32(const VOID *Data, USIZE Len) {
+STATIC UINT32 Crc32(CONST VOID *Data, USIZE Len) {
     STATIC UINT32 Table[256];
     STATIC BOOL TableReady = FALSE;
 
@@ -752,7 +753,7 @@ STATIC UINT32 Crc32(const VOID *Data, USIZE Len) {
     }
 
     UINT32 Crc = 0xFFFFFFFFU;
-    const UINT8 *P = (const UINT8 *)Data;
+    CONST UINT8 *P = (CONST UINT8 *)Data;
     for (USIZE I = 0; I < Len; I++) {
         Crc = Table[(Crc ^ P[I]) & 0xFF] ^ (Crc >> 8);
     }
@@ -793,7 +794,7 @@ STATIC INT GptReadHeader(Disk *Disk, GptHeader *Out) {
     RETURN(SUCCESS);
 }
 
-STATIC INT GptReadEntries(Disk *Disk, const GptHeader *Hdr,
+STATIC INT GptReadEntries(Disk *Disk, CONST GptHeader *Hdr,
                           UINT8 **OutBuf, USIZE *OutLen) {
     USIZE Len = (USIZE)Hdr->NumberOfPartitionEntries * Hdr->SizeOfPartitionEntry;
     UINT8 *Buf = (UINT8 *)MemoryAllocate(Len);
@@ -949,7 +950,7 @@ INT PartitionScan(Disk *Disk) {
 
 STATIC INT PartitionCreateGPTLocked(Disk *Disk, UINT64 StartLba,
                                      UINT64 SectorCount, PartitionType Type,
-                                     const CHAR *Label) {
+                                     CONST CHAR *Label) {
     if (!Disk || !Disk->Read || !Disk->Write) RETURN(NO_OBJECT);
     if (SectorCount == 0) RETURN(INCORRECT_VALUE);
     if (StartLba + SectorCount > Disk->SectorCount) RETURN(INCORRECT_VALUE);
@@ -994,7 +995,7 @@ STATIC INT PartitionCreateGPTLocked(Disk *Disk, UINT64 StartLba,
     }
 
     GptEntry *E = (GptEntry *)(Table + (USIZE)FreeIdx * EntrySize);
-    const GUID *TypeGuid = PartitionTypeToGptGuid(Type);
+    CONST GUID *TypeGuid = PartitionTypeToGptGuid(Type);
 
     GuidCopy(&E->TypeGuid, TypeGuid);
     GptGenerateGuidLocked(&E->UniqueGuid);
@@ -1058,7 +1059,7 @@ STATIC INT PartitionCreateGPTLocked(Disk *Disk, UINT64 StartLba,
 }
 
 INT PartitionCreateGPT(Disk *Disk, UINT64 StartLba, UINT64 SectorCount,
-                       PartitionType Type, const CHAR *Label) {
+                       PartitionType Type, CONST CHAR *Label) {
     UINTPTR Flags = SpinLockAcquireIrq(&GDiskLock);
     INT Rc = PartitionCreateGPTLocked(Disk, StartLba, SectorCount, Type, Label);
     SpinLockReleaseIrq(&GDiskLock, Flags);
@@ -1472,7 +1473,7 @@ INT DiskCfgApplyToPartition(Partition *P) {
     RETURN(SUCCESS);
 }
 
-BOOL DiskCfgAliasExists(const CHAR *Alias, Disk *SelfD, Partition *SelfP) {
+BOOL DiskCfgAliasExists(CONST CHAR *Alias, Disk *SelfD, Partition *SelfP) {
     if (!Alias || !Alias[0]) return FALSE;
 
     Disk *D = DiskMgrGetFirst();
@@ -1494,6 +1495,11 @@ BOOL DiskCfgAliasExists(const CHAR *Alias, Disk *SelfD, Partition *SelfP) {
 }
 
 VOID DiskCfgMountRoots(VOID) {
+    if (CmdLineIsFlagSet("noroot") || CmdLineIsFlagSet("NOROOT")) {
+        StdOutPrintf("diskcg: noroot flag set, skipping root mounts\n");
+        return;
+    }
+
     if (!VfsRootInode) {
         StdWarnPrintf("diskcg: VFS not ready, cannot mount roots\n");
         return;
@@ -1510,7 +1516,7 @@ VOID DiskCfgMountRoots(VOID) {
                 D->Type != DISK_TYPE_OPTICAL &&
                 D->CfgFsKind != DISKCFG_FS_NONE) {
 
-                const CHAR *FsName = NULLPTR;
+                CONST CHAR *FsName = NULLPTR;
                 if (D->CfgFsKind == DISKCFG_FS_FAT32) FsName = "fat32";
                 else if (D->CfgFsKind == DISKCFG_FS_EXFAT) FsName = "exfat";
 
@@ -1539,7 +1545,7 @@ VOID DiskCfgMountRoots(VOID) {
             Partition *P = DiskMgrGetPartition(D, I);
             if (!P || !P->IsRoot) continue;
 
-            const CHAR *FsName = NULLPTR;
+            CONST CHAR *FsName = NULLPTR;
             if (P->CfgFsKind == DISKCFG_FS_FAT32) FsName = "fat32";
             else if (P->CfgFsKind == DISKCFG_FS_EXFAT) FsName = "exfat";
             if (!FsName) continue;
@@ -1565,7 +1571,7 @@ VOID DiskCfgMountRoots(VOID) {
             Partition *P = DiskMgrGetLogical(D, I);
             if (!P || !P->IsRoot) continue;
 
-            const CHAR *FsName = NULLPTR;
+            CONST CHAR *FsName = NULLPTR;
             if (P->CfgFsKind == DISKCFG_FS_FAT32) FsName = "fat32";
             else if (P->CfgFsKind == DISKCFG_FS_EXFAT) FsName = "exfat";
             if (!FsName) continue;
@@ -1916,7 +1922,7 @@ UINT32 DiskMgrRegisterSysDevices(VOID) {
     return Count;
 }
 
-INT DiskRename(Disk *D, const CHAR *NewName) {
+INT DiskRename(Disk *D, CONST CHAR *NewName) {
     if (!D || !NewName || !NewName[0]) RETURN(INCORRECT_VALUE);
     if (StrCmp(D->Name, NewName) == 0) RETURN(SUCCESS);
 

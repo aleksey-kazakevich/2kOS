@@ -32,12 +32,12 @@ typedef struct {
 _Static_assert(sizeof(Tss64) == 104, "64-bit TSS must be 104 bytes");
 
 // === PER-CPU TSS AND DF-STACKS ===
-STATIC Tss64 GTss[MAX_TSS] ATTRIBUTE(aligned(16));
+Tss64 GTss[MAX_TSS] ATTRIBUTE(aligned(16));
 STATIC UINT8 GDfStack[MAX_TSS][4096] ATTRIBUTE(aligned(16));
 
 // === PER-CPU GDT ===
 // GDT: 0=null, 1=kcode, 2=kdata, 3=ucode, 4=udata, 5-6=TSS (low,high)
-STATIC UINT64 GGdt[MAX_TSS][7] ATTRIBUTE(aligned(16));
+UINT64 GGdt[MAX_TSS][7] ATTRIBUTE(aligned(16));
 
 extern UINT8 StackEnd[];
 
@@ -98,7 +98,7 @@ VOID TssInitPerCpu(PerCpu *P) {
     LoadGDT(&GdtPtr);
 
     // Far jump so that CS is rebooted to the new GDT
-    asm volatile(
+    asm VOLATILE(
         "pushq $0x08\n"
         "leaq 1f(%%rip), %%rax\n"
         "pushq %%rax\n"
@@ -111,7 +111,7 @@ VOID TssInitPerCpu(PerCpu *P) {
         ::: "rax", "memory"
     );
 
-    asm volatile("ltr %w0" : : "r"((UINT16)0x28));
+    asm VOLATILE("ltr %w0" : : "r"((UINT16)0x28));
 }
 
 VOID TssSetRsp0(PerCpu *P, UINT64 Rsp0) {

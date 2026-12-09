@@ -22,7 +22,7 @@ STATIC IpV4ProtocolHandler GIpV4Protocols[256];
  * ============================================================================
  */
 
-UINT32 IpV4PTon(const CHAR *Str) {
+UINT32 IpV4PTon(CONST CHAR *Str) {
     if (!Str) return 0;
 
     UINT32 Octets[4] = {0, 0, 0, 0};

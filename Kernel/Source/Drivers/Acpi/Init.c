@@ -152,7 +152,7 @@ INT InitAcpiAndApic(VOID) {
     
     // Processor information
     for (UINT32 I = 0; I < ProcCount; I++) {
-        const AcpiProcessor *Proc = AcpiGetProcessor(I);
+        CONST AcpiProcessor *Proc = AcpiGetProcessor(I);
         if (Proc) {
             StdOutPrintf("acpi: cpu %d: apic id %d, %s, %s\n",
                           I,
@@ -164,7 +164,7 @@ INT InitAcpiAndApic(VOID) {
     
     // Information about IOAPIC
     for (UINT32 I = 0; I < IoApicCount; I++) {
-        const AcpiIoApic *Ioapic = AcpiGetIoApic(I);
+        CONST AcpiIoApic *Ioapic = AcpiGetIoApic(I);
         if (Ioapic) {
             StdOutPrintf("acpi: ioapic %d: id %d, addr 0x%X, gsi base %d\n",
                           I,

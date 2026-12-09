@@ -48,12 +48,12 @@ typedef struct {
 VOID UserInit(VOID);
 INT  UserLoadFromRoot(VOID);
 
-const User  *UserFindByName(const CHAR *Name);
-const User  *UserFindByUid(uid_t Uid);
-const Group *GroupFindByName(const CHAR *Name);
-const Group *GroupFindByGid(gid_t Gid);
+CONST User  *UserFindByName(CONST CHAR *Name);
+CONST User  *UserFindByUid(uid_t Uid);
+CONST Group *GroupFindByName(CONST CHAR *Name);
+CONST Group *GroupFindByGid(gid_t Gid);
 
-INT UserCheckPassword(const CHAR *Name, const CHAR *Password);
+INT UserCheckPassword(CONST CHAR *Name, CONST CHAR *Password);
 
 UINT32 UserGetGroups(uid_t Uid, gid_t *OutGroups, UINT32 Max);
 
@@ -71,8 +71,8 @@ VOID UserDump(VOID);
 VOID        UserSetCurrent(uid_t Uid, gid_t Gid);
 uid_t       UserGetCurrentUid(VOID);
 gid_t       UserGetCurrentGid(VOID);
-const User *UserGetCurrent(VOID);
-const CHAR *UserGetCurrentName(VOID);
+CONST User *UserGetCurrent(VOID);
+CONST CHAR *UserGetCurrentName(VOID);
 
 /* ============================================================================
  * Sudoers
@@ -110,15 +110,19 @@ INT  SudoersLoad(VOID);
 
 /* Check whether Uid may run CmdPath via sudo.
  * CmdPath must be the fully-resolved absolute path (e.g. "/bin/ls"). */
-SudoersResult SudoersCheck(uid_t Uid, const CHAR *CmdPath);
+SudoersResult SudoersCheck(uid_t Uid, CONST CHAR *CmdPath);
 
 /* Same, but resolves CmdName against /bin and /usr/bin first. */
-SudoersResult SudoersCheckByName(uid_t Uid, const CHAR *CmdName);
+SudoersResult SudoersCheckByName(uid_t Uid, CONST CHAR *CmdName);
 
 /* Dump the parsed rules to stdout. */
 VOID SudoersDump(VOID);
 
-INT UserSnapshotByName(const CHAR *Name, User *Out);
+INT UserSnapshotByName(CONST CHAR *Name, User *Out);
 INT UserSnapshotByUid(uid_t Uid, User *Out);
 
 UINT32 UserGroupCount(uid_t Uid);
+
+
+BOOL UserAnyPasswordSet(VOID);
+BOOL UserHasPassword(CONST CHAR *Name);

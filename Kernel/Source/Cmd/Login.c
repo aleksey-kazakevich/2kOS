@@ -9,7 +9,7 @@
 #include <User.h>
 #include <Cmd.h>
 
-INT CmdLoginHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdLoginHandler(INT ArgC, CONST CHAR *ArgV[]) {
     Task *Cur = GetCurrentTask();
     if (!Cur) {
         StdErrPrintf("login: no current task\n");
@@ -19,7 +19,7 @@ INT CmdLoginHandler(INT ArgC, const CHAR *ArgV[]) {
     CHAR NameBuf[USER_NAME_MAX];
     CHAR PassBuf[256];
 
-    const CHAR *Name;
+    CONST CHAR *Name;
     if (ArgC >= 2) {
         StrnCpy(NameBuf, ArgV[1], sizeof(NameBuf) - 1);
         NameBuf[sizeof(NameBuf) - 1] = '\0';
@@ -29,7 +29,7 @@ INT CmdLoginHandler(INT ArgC, const CHAR *ArgV[]) {
         Name = NameBuf;
     }
 
-    const User *U = UserFindByName(Name);
+    CONST User *U = UserFindByName(Name);
     if (!U) {
         StdErrPrintf("login: unknown user\n");
         return -1;
@@ -39,7 +39,7 @@ INT CmdLoginHandler(INT ArgC, const CHAR *ArgV[]) {
 
     INT Rc = UserCheckPassword(Name, PassBuf);
 
-    volatile UINT8 *V = (volatile UINT8 *)PassBuf;
+    VOLATILE UINT8 *V = (VOLATILE UINT8 *)PassBuf;
     for (USIZE I = 0; I < sizeof(PassBuf); I++) V[I] = 0;
 
     if (Rc != SUCCESS) {

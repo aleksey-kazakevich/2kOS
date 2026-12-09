@@ -13,7 +13,7 @@ VOID ClipboardInit(VOID) {
     GClipLen = 0;
 }
 
-VOID ClipboardSet(const CHAR *Text, UINT32 Len) {
+VOID ClipboardSet(CONST CHAR *Text, UINT32 Len) {
     if (!Text) return;
     if (Len > CLIPBOARD_MAX_SIZE) Len = CLIPBOARD_MAX_SIZE;
 

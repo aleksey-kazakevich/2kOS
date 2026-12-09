@@ -15,20 +15,20 @@ VOID AmlInit(SDTHeader *Dsdt, SDTHeader **Ssdts, INT SsdtCount);
 
 // Execute the method along the path. Returns TRUE and the result is in *Out.
 // Path: "\_SB.PCI0._STA" or "_SB.PCI0._STA" or "^_STA".
-BOOL AmlExecByPath(const CHAR *Path, UINT64 *Out);
+BOOL AmlExecByPath(CONST CHAR *Path, UINT64 *Out);
 
 // Universal reading of the whole along the path (Name / Integer / Method).
-BOOL AmlGetInteger(const CHAR *Path, UINT64 *Out);
+BOOL AmlGetInteger(CONST CHAR *Path, UINT64 *Out);
 
 // Universal string reading along the path (Name / String / Method).
-BOOL AmlGetString(const CHAR *Path, CHAR *Out, INT MaxLen);
+BOOL AmlGetString(CONST CHAR *Path, CHAR *Out, INT MaxLen);
 
 // Check the existence of the object.
-BOOL AmlFindPath(const CHAR *Path);
+BOOL AmlFindPath(CONST CHAR *Path);
 
 // Object type: "Scope", "Name", "Method", "Device", "Alias",
 // "OpRegion", "Field", "Processor", "PowerRes", "ThermalZone", "Unknown".
-const CHAR *AmlGetKind(const CHAR *Path);
+CONST CHAR *AmlGetKind(CONST CHAR *Path);
 
 // ============================================================================
 // Package access
@@ -36,13 +36,13 @@ const CHAR *AmlGetKind(const CHAR *Path);
 
 // The number of items in the Package following the specified path.
 // Returns -1 in case of an error.
-INT AmlGetPackageCount(const CHAR *Path);
+INT AmlGetPackageCount(CONST CHAR *Path);
 
 // Read Package[index] as an Integer.
-BOOL AmlGetPackageInt(const CHAR *Path, INT Index, UINT64 *Out);
+BOOL AmlGetPackageInt(CONST CHAR *Path, INT Index, UINT64 *Out);
 
 // Read Package[index] as a String.
-BOOL AmlGetPackageString(const CHAR *Path, INT Index, CHAR *Out, INT MaxLen);
+BOOL AmlGetPackageString(CONST CHAR *Path, INT Index, CHAR *Out, INT MaxLen);
 
 // ============================================================================
 // Sleep states (S1..S5)
@@ -51,7 +51,7 @@ BOOL AmlGetPackageString(const CHAR *Path, INT Index, CHAR *Out, INT MaxLen);
 // Utility: Get SLP_TYP for the specified state.
 // Name — "_S5", "_S3", "_S4", etc.
 // Returns TRUE if it was possible to calculate.
-BOOL AmlGetSleepSlpTyp(const CHAR *Name, UINT8 *OutSlpTyp);
+BOOL AmlGetSleepSlpTyp(CONST CHAR *Name, UINT8 *OutSlpTyp);
 
 // Utility: get \_S5 (SLP_TYP for S5).
 BOOL AmlGetS5SlpTyp(UINT8 *OutSlpTyp);
@@ -81,7 +81,7 @@ typedef struct AmlValue {
     AmlValueKind Kind;
     UINT64 Integer;
     AmlName *NameRef;
-    const UINT8 *Data;
+    CONST UINT8 *Data;
     UINT32 DataLen;
     UINT32 NumElements;
 } AmlValue;
@@ -90,17 +90,17 @@ typedef struct AmlValue {
 
 // Create Values
 AmlValue AmlMakeInteger(UINT64 Val);
-AmlValue AmlMakeString(const CHAR *Str);
-AmlValue AmlMakeBuffer(const VOID *Data, UINT32 Len);
+AmlValue AmlMakeString(CONST CHAR *Str);
+AmlValue AmlMakeBuffer(CONST VOID *Data, UINT32 Len);
 
 // ============================================================================
 // Method call with arguments
 // ============================================================================
 
-BOOL AmlCallMethod(const CHAR *Path, INT ArgCount, AmlValue *Args, AmlValue *Out);
+BOOL AmlCallMethod(CONST CHAR *Path, INT ArgCount, AmlValue *Args, AmlValue *Out);
 
 // Convenience: call method by path, passing integer arguments.
-BOOL AmlCallMethodInts(const CHAR *Path, INT ArgCount, UINT64 *IntArgs,
+BOOL AmlCallMethodInts(CONST CHAR *Path, INT ArgCount, UINT64 *IntArgs,
                        UINT64 *OutInt);
 
 // ============================================================================
@@ -109,7 +109,7 @@ BOOL AmlCallMethodInts(const CHAR *Path, INT ArgCount, UINT64 *IntArgs,
 
 // Resolve a path to a full AmlValue. Method calls are executed.
 // Returns TRUE and copies the value into *Out.
-BOOL AmlGetValue(const CHAR *Path, AmlValue *Out);
+BOOL AmlGetValue(CONST CHAR *Path, AmlValue *Out);
 
 // ============================================================================
 // Diagnostics
@@ -119,4 +119,4 @@ BOOL AmlGetValue(const CHAR *Path, AmlValue *Out);
 VOID AmlDumpNamespace(UINT32 MaxDepth);
 
 // Print a single entry's kind and cached value (if any).
-VOID AmlDumpEntry(const CHAR *Path);
+VOID AmlDumpEntry(CONST CHAR *Path);

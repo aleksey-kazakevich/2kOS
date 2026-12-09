@@ -46,7 +46,7 @@ STATIC INT IsoReadSectors(IsoContext *Ctx, UINT64 Lba, UINT32 Count, VOID *Buf) 
  * UCS-2 (Joliet)
  * ============================================================================ */
 
-STATIC INT IsoUcs2BeToUtf8(const UINT8 *Src, INT SrcBytes,
+STATIC INT IsoUcs2BeToUtf8(CONST UINT8 *Src, INT SrcBytes,
                             CHAR *Dst, INT DstMax) {
     INT Out = 0;
     for (INT I = 0; I + 1 < SrcBytes; I += 2) {
@@ -139,11 +139,11 @@ STATIC VOID IsoScanVolumeDescriptors(IsoContext *Ctx) {
  * ============================================================================ */
 
 /* Find a SUSP entry by signature. Returns a pointer or NULLPTR. */
-STATIC const UINT8 *SuspFindEntry(const UINT8 *Sua, UINT32 SuaLen,
+STATIC CONST UINT8 *SuspFindEntry(CONST UINT8 *Sua, UINT32 SuaLen,
                                    UINT16 Sig) {
     UINT32 Pos = 0;
     while (Pos + 4 <= SuaLen) {
-        const UINT8 *Entry = Sua + Pos;
+        CONST UINT8 *Entry = Sua + Pos;
         UINT16 EntrySig = ((UINT16)Entry[0] << 8) | Entry[1];
         UINT8 EntryLen = Entry[2];
 
@@ -157,13 +157,13 @@ STATIC const UINT8 *SuspFindEntry(const UINT8 *Sua, UINT32 SuaLen,
 }
 
 /* Parses NM (Name) from SUA. Supports continuations (flag 0x01). */
-STATIC BOOL RripParseName(const UINT8 *Sua, UINT32 SuaLen,
+STATIC BOOL RripParseName(CONST UINT8 *Sua, UINT32 SuaLen,
                            CHAR *Out, INT OutMax) {
     INT OutPos = 0;
     UINT32 Pos = 0;
 
     while (Pos + 4 <= SuaLen) {
-        const UINT8 *Entry = Sua + Pos;
+        CONST UINT8 *Entry = Sua + Pos;
         UINT16 Sig = ((UINT16)Entry[0] << 8) | Entry[1];
         UINT8 Len = Entry[2];
 
@@ -173,7 +173,7 @@ STATIC BOOL RripParseName(const UINT8 *Sua, UINT32 SuaLen,
         if (Sig == RRIP_ENTRY_NM) {
             UINT8 Flags = Entry[3];
             UINT8 NameLen = Len - 5;
-            const UINT8 *Name = Entry + 5;
+            CONST UINT8 *Name = Entry + 5;
 
             for (UINT8 I = 0; I < NameLen && OutPos < OutMax - 1; I++) {
                 Out[OutPos++] = (CHAR)Name[I];
@@ -190,15 +190,15 @@ STATIC BOOL RripParseName(const UINT8 *Sua, UINT32 SuaLen,
 }
 
 /* Parses PX (POSIX attrs) from SUA. */
-STATIC BOOL RripParsePosix(const UINT8 *Sua, UINT32 SuaLen,
+STATIC BOOL RripParsePosix(CONST UINT8 *Sua, UINT32 SuaLen,
                             UINT32 *OutMode, UINT32 *OutUid, UINT32 *OutGid,
                             UINT32 *OutNlink) {
-    const UINT8 *Entry = SuspFindEntry(Sua, SuaLen, RRIP_ENTRY_PX);
+    CONST UINT8 *Entry = SuspFindEntry(Sua, SuaLen, RRIP_ENTRY_PX);
     if (!Entry) return FALSE;
     if (Entry[2] < 36) return FALSE;   /* PX: 4 + 8 + 8 + 8 + 8 = 36 */
 
     /* Format: mode (8 bytes: LE + BE), nlink (8), uid (8), gid (8) */
-    const UINT8 *P = Entry + 4;
+    CONST UINT8 *P = Entry + 4;
 
     UINT32 ModeLE  = P[0] | (P[1] << 8) | (P[2] << 16) | (P[3] << 24);
     UINT32 NlinkLE = P[8] | (P[9] << 8) | (P[10] << 16) | (P[11] << 24);
@@ -213,7 +213,7 @@ STATIC BOOL RripParsePosix(const UINT8 *Sua, UINT32 SuaLen,
 }
 
 /* Checks whether Rock Ridge is present in this SUA (by presence of ER or RR). */
-STATIC BOOL SuspIsRockRidge(const UINT8 *Sua, UINT32 SuaLen) {
+STATIC BOOL SuspIsRockRidge(CONST UINT8 *Sua, UINT32 SuaLen) {
     /* Presence of an RR or ER entry is sufficient */
     if (SuspFindEntry(Sua, SuaLen, RRIP_ENTRY_ER)) return TRUE;
     if (SuspFindEntry(Sua, SuaLen, RRIP_ENTRY_RR)) return TRUE;
@@ -241,7 +241,7 @@ typedef struct {
 } IsoParsedEntry;
 
 STATIC BOOL IsoParseDirRecordEx(IsoContext *Ctx,
-                                 const UINT8 *Rec, UINT32 RecLen,
+                                 CONST UINT8 *Rec, UINT32 RecLen,
                                  BOOL PreferJoliet,
                                  IsoParsedEntry *Out) {
     if (!Rec || RecLen < 33 || !Out) return FALSE;
@@ -255,7 +255,7 @@ STATIC BOOL IsoParseDirRecordEx(IsoContext *Ctx,
     UINT8 NameLen = R->FileIdentifierLength;
     if (NameLen == 0) return FALSE;
 
-    const UINT8 *NamePtr = R->FileIdentifier;
+    CONST UINT8 *NamePtr = R->FileIdentifier;
 
     /* Dot / DotDot */
     if (NameLen == 1 && NamePtr[0] == 0x00) {
@@ -301,7 +301,7 @@ STATIC BOOL IsoParseDirRecordEx(IsoContext *Ctx,
     if (NameLen % 2 == 0) SuaOffset++;
 
     if (SuaOffset < RecLen && Ctx->HasRockRidge) {
-        const UINT8 *Sua = Rec + SuaOffset;
+        CONST UINT8 *Sua = Rec + SuaOffset;
         UINT32 SuaLen = RecLen - SuaOffset;
 
         /* Skip the SP entry if present */
@@ -357,11 +357,11 @@ STATIC VOID IsoDetectRockRidge(IsoContext *Ctx) {
         if (R->FileIdentifierLength % 2 == 0) SuaOffset++;
 
         if (SuaOffset < RecLen) {
-            const UINT8 *Sua = Buf + Offset + SuaOffset;
+            CONST UINT8 *Sua = Buf + Offset + SuaOffset;
             UINT32 SuaLen = RecLen - SuaOffset;
 
             /* Check for the SP entry */
-            const UINT8 *Sp = SuspFindEntry(Sua, SuaLen, SUSP_ENTRY_SP);
+            CONST UINT8 *Sp = SuspFindEntry(Sua, SuaLen, SUSP_ENTRY_SP);
             if (Sp) {
                 UINT8 SpLen = Sp[2];
                 Ctx->HasSusp = TRUE;
@@ -422,7 +422,7 @@ STATIC VfsOperations GIsoNodeOps;
 STATIC VfsFileOperations GIsoFileOps;
 
 STATIC VfsInode *IsoAllocInode(IsoContext *Ctx, IsoParsedEntry *Entry,
-                                UINT32 ParentLba, const CHAR *ForceName) {
+                                UINT32 ParentLba, CONST CHAR *ForceName) {
     VfsInode *Node = VfsAllocInode();
     if (!Node) return NULLPTR;
 
@@ -443,7 +443,7 @@ STATIC VfsInode *IsoAllocInode(IsoContext *Ctx, IsoParsedEntry *Entry,
     Priv->PosixGid = Entry->PosixGid;
     Priv->PosixNlink = Entry->PosixNlink;
 
-    const CHAR *Name = ForceName ? ForceName : Entry->Name;
+    CONST CHAR *Name = ForceName ? ForceName : Entry->Name;
     StrnCpy(Priv->Name, Name, sizeof(Priv->Name) - 1);
 
     Node->IPrivate = Priv;
@@ -454,10 +454,12 @@ STATIC VfsInode *IsoAllocInode(IsoContext *Ctx, IsoParsedEntry *Entry,
 
     /* File mode */
     if (Entry->HasPosix) {
-        Node->IMode = Entry->PosixMode & 0xFFFF;
+    	Node->IMode = Entry->PosixMode & 0xFFFF;
     } else {
-        Node->IMode = (Entry->Flags & ISO_FLAG_DIRECTORY) ? FT_DIR : FT_REG_FILE;
+    	Node->IMode = ((Entry->Flags & ISO_FLAG_DIRECTORY) ? FT_DIR : FT_REG_FILE)
+                | ((Entry->Flags & ISO_FLAG_DIRECTORY) ? 0755 : 0644);
     }
+
     Node->ISize = Entry->Size;
     Node->IUid = Entry->HasPosix ? Entry->PosixUid : 0;
     Node->IGid = Entry->HasPosix ? Entry->PosixGid : 0;
@@ -466,7 +468,7 @@ STATIC VfsInode *IsoAllocInode(IsoContext *Ctx, IsoParsedEntry *Entry,
     return Node;
 }
 
-STATIC INT IsoLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
+STATIC INT IsoLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result) {
     if (!Dir || !Name || !Result) RETURN(INCORRECT_VALUE);
 
     IsoInodePrivate *DirPriv = (IsoInodePrivate *)Dir->IPrivate;
@@ -764,7 +766,7 @@ STATIC INT IsoMount(Disk *Disk, UINT64 StartLba, UINT64 SectorCount, VfsInode **
     for (INT I = 31; I >= 0 && VolumeId[I] == ' '; I--) VolumeId[I] = '\0';
 
     /* What are we using? */
-    const CHAR *NameMode = "ISO9660";
+    CONST CHAR *NameMode = "ISO9660";
     if (Ctx->HasRockRidge) NameMode = "RockRidge";
     else if (Ctx->HasJoliet) NameMode = "Joliet";
 

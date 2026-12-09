@@ -21,8 +21,9 @@ typedef struct {
 } StdioConsumerPriv;
 
 STATIC KObj *GDefaultConsole = NULLPTR;
+STATIC KObj *GDefaultStdin   = NULLPTR;
 
-STATIC INT RingWrite(StdioRing *R, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+STATIC INT RingWrite(StdioRing *R, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     if (!R || !Buf || !Written) return INCORRECT_VALUE;
     *Written = 0;
     if (Size == 0) return SUCCESS;
@@ -30,7 +31,7 @@ STATIC INT RingWrite(StdioRing *R, const VOID *Buf, UINT32 Size, UINT32 *Written
 
     UINTPTR F = SpinLockAcquireIrq(&R->Lock);
     UINT32 N = 0;
-    const UINT8 *In = (const UINT8*)Buf;
+    CONST UINT8 *In = (CONST UINT8*)Buf;
     while (N < Size && R->Count < STDIO_RING_SIZE) {
         R->Buffer[R->Head] = In[N++];
         R->Head = (R->Head + 1) % STDIO_RING_SIZE;
@@ -65,7 +66,7 @@ STATIC INT ConsoleReadOp(KObj *Obj, UINT64 Off, VOID *Buf, UINT32 Size, UINT32 *
     return RingRead(P->Ring, Buf, Size, Read);
 }
 
-STATIC INT ConsoleWriteOp(KObj *Obj, UINT64 Off, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+STATIC INT ConsoleWriteOp(KObj *Obj, UINT64 Off, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     (VOID)Off;
     StdioConsumerPriv *P = (StdioConsumerPriv*)Obj->Private;
     if (!P || !P->Ring) return DEVICE_INVALID;
@@ -105,7 +106,7 @@ STATIC KObj *EnsureConsolesDir(VOID) {
     return Consoles;
 }
 
-KObj *StdIoCreateConsole(const CHAR *Name) {
+KObj *StdIoCreateConsole(CONST CHAR *Name) {
     if (!Name || !Name[0]) return NULLPTR;
     CHAR Path[256];
     SnPrintf(Path, sizeof(Path), "\\Kernel\\Consoles\\%s", Name);
@@ -143,13 +144,21 @@ KObj *StdIoGetDefaultConsole(VOID) {
     return GDefaultConsole;
 }
 
+KObj *StdIoGetDefaultStdin(VOID) {
+    if (!GDefaultStdin) return NULLPTR;
+    KObjRef(GDefaultStdin);
+    return GDefaultStdin;
+}
+
 VOID StdIoInit(VOID) {
     KObj *Basecon = StdIoCreateConsole("Basecon");
-    if (!Basecon) {
-        BaseconPrintf(BASECON_TYPE_ERROR, "stdio: cannot create Basecon\n");
+    KObj *Stdin   = StdIoCreateConsole("Stdin");
+    if (!Basecon || !Stdin) {
+        BaseconPrintf(BASECON_TYPE_ERROR, "stdio: cannot create Basecon and Stdio\n");
         return;
     }
     if (!GDefaultConsole) GDefaultConsole = Basecon;
+    if (!GDefaultStdin)   GDefaultStdin   = Stdin;
     else KObjUnref(Basecon);
 
     /* Now that GDefaultConsole is set, KLogPrint works. */
@@ -202,7 +211,7 @@ STATIC KObj *ResolveChannel(StdIoChannel Ch) {
     return StdIoGetDefaultConsole();
 }
 
-INT StdIoWriteTo(KObj *Con, const VOID *Buf, UINT32 Size) {
+INT StdIoWriteTo(KObj *Con, CONST VOID *Buf, UINT32 Size) {
     if (!Con || !Buf) return INCORRECT_VALUE;
     if (!Con->Ops || !Con->Ops->Write) return NOT_SUPPORTED;
     UINT32 W = 0;
@@ -210,12 +219,12 @@ INT StdIoWriteTo(KObj *Con, const VOID *Buf, UINT32 Size) {
     return Rc == SUCCESS ? (INT)W : Rc;
 }
 
-INT StdIoPrintTo(KObj *Con, const CHAR *Str) {
+INT StdIoPrintTo(KObj *Con, CONST CHAR *Str) {
     if (!Str) return INCORRECT_VALUE;
     return StdIoWriteTo(Con, Str, (UINT32)StrLen(Str));
 }
 
-INT StdIoPrintfTo(KObj *Con, const CHAR *Fmt, ...) {
+INT StdIoPrintfTo(KObj *Con, CONST CHAR *Fmt, ...) {
     if (!Fmt || !Con) return INCORRECT_VALUE;
     CHAR Buf[STDIO_MSG_MAX];
     VA_LIST Args;
@@ -233,7 +242,7 @@ INT StdIoReadFrom(KObj *Con, VOID *Buf, UINT32 Size, UINT32 *Read) {
     return Con->Ops->Read(Con, 0, Buf, Size, Read);
 }
 
-INT StdIoWriteChannel(StdIoChannel Ch, const VOID *Buf, UINT32 Size) {
+INT StdIoWriteChannel(StdIoChannel Ch, CONST VOID *Buf, UINT32 Size) {
     KObj *Con = ResolveChannel(Ch);
     if (!Con) return NOT_FOUND;
     INT Rc = StdIoWriteTo(Con, Buf, Size);
@@ -241,12 +250,12 @@ INT StdIoWriteChannel(StdIoChannel Ch, const VOID *Buf, UINT32 Size) {
     return Rc;
 }
 
-INT StdIoPrintChannel(StdIoChannel Ch, const CHAR *Str) {
+INT StdIoPrintChannel(StdIoChannel Ch, CONST CHAR *Str) {
     if (!Str) return INCORRECT_VALUE;
     return StdIoWriteChannel(Ch, Str, (UINT32)StrLen(Str));
 }
 
-INT StdIoPrintfChannel(StdIoChannel Ch, const CHAR *Fmt, ...) {
+INT StdIoPrintfChannel(StdIoChannel Ch, CONST CHAR *Fmt, ...) {
     if (!Fmt) return INCORRECT_VALUE;
     CHAR Buf[STDIO_MSG_MAX];
     VA_LIST Args;
@@ -266,7 +275,7 @@ INT StdIoReadChannel(StdIoChannel Ch, VOID *Buf, UINT32 Size, UINT32 *Read) {
     return Rc;
 }
 
-INT KLogPrint(const CHAR *Str) {
+INT KLogPrint(CONST CHAR *Str) {
     if (!Str) return INCORRECT_VALUE;
     KObj *Con = StdIoGetDefaultConsole();
     if (!Con) return NOT_FOUND;
@@ -275,7 +284,7 @@ INT KLogPrint(const CHAR *Str) {
     return Rc;
 }
 
-INT KLogPrintf(const CHAR *Fmt, ...) {
+INT KLogPrintf(CONST CHAR *Fmt, ...) {
     if (!Fmt) return INCORRECT_VALUE;
     CHAR Buf[STDIO_MSG_MAX];
     VA_LIST Args;

@@ -104,7 +104,7 @@ typedef struct NetworkBuf {
     struct NetworkDevice *Dev;       /* receiving or transmitting device      */
 
     UINT32  Flags;
-    volatile UINT32 RefCount;
+    VOLATILE UINT32 RefCount;
 } NetworkBuf;
 
 /* Flags for NetworkBuf.Flags. */
@@ -231,7 +231,7 @@ INT NetworkTrim(NetworkBuf *Buf, UINT32 Len);
 INT            NetworkRegisterDevice(NetworkDevice *Dev);
 INT            NetworkUnregisterDevice(NetworkDevice *Dev);
 NetworkDevice *NetworkGetDevice(UINT32 Index);
-NetworkDevice *NetworkGetDeviceByName(const CHAR *Name);
+NetworkDevice *NetworkGetDeviceByName(CONST CHAR *Name);
 NetworkDevice *NetworkGetFirstActive(VOID);
 NetworkDevice *NetworkGetFirstDevice(VOID);
 NetworkDevice *NetworkGetNext(NetworkDevice *Dev);

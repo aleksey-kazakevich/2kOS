@@ -20,14 +20,14 @@ STATIC SpinLock GIoapicLock;
 #define IOAPIC_REG_VERSION   0x01
 #define IOAPIC_REDTBL_BASE   0x10
 
-STATIC INLINE UINT32 IoapicReadReg(volatile VOID *Base, UINT32 Reg) {
-    MmioWrite32((volatile UINT32*)((UINTPTR)Base + 0x00), Reg);
-    return MmioRead32((volatile UINT32*)((UINTPTR)Base + 0x10));
+STATIC INLINE UINT32 IoapicReadReg(VOLATILE VOID *Base, UINT32 Reg) {
+    MmioWrite32((VOLATILE UINT32*)((UINTPTR)Base + 0x00), Reg);
+    return MmioRead32((VOLATILE UINT32*)((UINTPTR)Base + 0x10));
 }
 
-STATIC INLINE VOID IoapicWriteReg(volatile VOID *Base, UINT32 Reg, UINT32 Val) {
-    MmioWrite32((volatile UINT32*)((UINTPTR)Base + 0x00), Reg);
-    MmioWrite32((volatile UINT32*)((UINTPTR)Base + 0x10), Val);
+STATIC INLINE VOID IoapicWriteReg(VOLATILE VOID *Base, UINT32 Reg, UINT32 Val) {
+    MmioWrite32((VOLATILE UINT32*)((UINTPTR)Base + 0x00), Reg);
+    MmioWrite32((VOLATILE UINT32*)((UINTPTR)Base + 0x10), Val);
 }
 
 STATIC VOID IoapicSetRedirection(IoapicDevice *Ioapic, UINT32 Index,
@@ -115,7 +115,7 @@ INT IoapicInit(VOID) {
     }
 
     for (UINT32 I = 0; I < ApicInfo->IoApicCount && I < 16; I++) {
-        const AcpiIoApic *Info = &ApicInfo->IoApics[I];
+        CONST AcpiIoApic *Info = &ApicInfo->IoApics[I];
 
         IoapicDevice *Ioapic = (IoapicDevice*)MemoryAllocate(sizeof(IoapicDevice));
         if (!Ioapic) RETURN(NO_MEMORY);
@@ -125,7 +125,7 @@ INT IoapicInit(VOID) {
         Ioapic->Id = Info->Id;
         Ioapic->Address = Info->Address;
         Ioapic->GsiBase = Info->GsiBase;
-        Ioapic->VirtAddr = (volatile VOID*)(UINTPTR)Ioapic->Address;
+        Ioapic->VirtAddr = (VOLATILE VOID*)(UINTPTR)Ioapic->Address;
         Ioapic->Enabled = FALSE;
 
         IoapicWriteReg(Ioapic->VirtAddr, IOAPIC_REG_VERSION, 0);
@@ -283,7 +283,7 @@ INT IoapicProcessOverrides(VOID) {
     }
 
     for (UINT32 I = 0; I < ApicInfo->IntOverrideCount && I < 16; I++) {
-        const AcpiIntOverride *Override = &ApicInfo->IntOverrides[I];
+        CONST AcpiIntOverride *Override = &ApicInfo->IntOverrides[I];
         UINT32 Flags = 0;
         if ((Override->Flags & 0x3) == 0x3) Flags |= IOAPIC_FLAG_ACTIVE_LOW;
         if (((Override->Flags >> 2) & 0x3) == 0x3) Flags |= IOAPIC_FLAG_LEVEL_TRIGGERED;

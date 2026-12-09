@@ -6,6 +6,7 @@
 #include <Asm/Mmio.h>
 #include <Asm/Cpu.h>
 #include <KDriver.h>
+#include <PerCpu.h>
 #include <Return.h>
 
 // ============================================================================
@@ -14,13 +15,15 @@
 
 STATIC struct {
     UINT32 Base;
-    volatile VOID *Virt;
-    volatile BOOL Enabled;
+    VOLATILE VOID *Virt;
+    VOLATILE BOOL Enabled;
     BOOL X2ApicMode;
     UINT32 Version;
 } GApic = {0};
 
 STATIC SpinLock GApicIcrLock;
+
+EXTERN(PerCpu*, TryGetPerCpu(VOID));
 
 // ============================================================================
 // Internal Helpers
@@ -52,6 +55,25 @@ STATIC BOOL ApicTransitionToX2Apic(VOID) {
     return (ReadMSR(IA32_APIC_BASE_MSR) & APIC_BASE_X2APIC) != 0;
 }
 
+VOID ApicEnableX2ApicLocal(VOID) {
+    /* 1. Transition to x2APIC (includes hardware enable via MSR) */
+    if (!ApicTransitionToX2Apic()) return;
+    
+    /* 2. Software enable via SVR */
+    UINT32 Svr = (UINT32)ReadMSR(X2APIC_MSR_SVR);
+    Svr |= (1 << 8);     /* APIC software enable */
+    Svr &= ~0xFF;
+    Svr |= 0xFF;         /* spurious interrupt vector */
+    WriteMSR(X2APIC_MSR_SVR, Svr);
+    
+    /* 3. Mask LVT entries and clear TPR */
+    WriteMSR(X2APIC_MSR_LVT_TIMER, LVT_MASKED);
+    WriteMSR(X2APIC_MSR_TIMER_INIT, 0);
+    WriteMSR(X2APIC_MSR_LVT_LINT0, LVT_MASKED);
+    WriteMSR(X2APIC_MSR_LVT_LINT1, LVT_MASKED);
+    WriteMSR(X2APIC_MSR_TPR, 0);
+}
+
 STATIC UINT32 ApicOffsetToMsr(UINT32 Reg) {
     return X2APIC_MSR_BASE + (Reg >> 4);
 }
@@ -60,18 +82,39 @@ STATIC BOOL ApicIsIcrReg(UINT32 Reg) {
     return Reg == LAPIC_ICR_LOW || Reg == LAPIC_ICR_HIGH;
 }
 
+STATIC BOOL CurrentCpuIsX2Apic(VOID) {
+    PerCpu *Self = TryGetPerCpu();
+    if (Self) return Self->X2ApicMode;
+    return GApic.X2ApicMode;
+}
+
 STATIC UINT64 ApicReadIcr(VOID) {
-    return ReadMSR(X2APIC_MSR_ICR);
+    if (CurrentCpuIsX2Apic()) {
+        return ReadMSR(X2APIC_MSR_ICR);
+    }
+    /* xAPIC: ICR is two 32-bit MMIO registers */
+    if (!GApic.Virt) return 0;
+    UINT32 Lo = MmioRead32(GApic.Virt + LAPIC_ICR_LOW);
+    UINT32 Hi = MmioRead32(GApic.Virt + LAPIC_ICR_HIGH);
+    return ((UINT64)Hi << 32) | Lo;
 }
 
 STATIC VOID ApicWriteIcr(UINT64 Value) {
-    WriteMSR(X2APIC_MSR_ICR, Value);
+    if (CurrentCpuIsX2Apic()) {
+        WriteMSR(X2APIC_MSR_ICR, Value);
+        return;
+    }
+    /* xAPIC: write high first, then low */
+    if (!GApic.Virt) return;
+    MmioWrite32(GApic.Virt + LAPIC_ICR_HIGH, (UINT32)(Value >> 32));
+    MmioWrite32(GApic.Virt + LAPIC_ICR_LOW, (UINT32)Value);
 }
 
 STATIC BOOL ApicIcrIsPending(VOID) {
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         return (ApicReadIcr() & ICR_DELIVERY_PENDING) != 0;
     }
+    if (!GApic.Virt) return FALSE;
     return (MmioRead32(GApic.Virt + LAPIC_ICR_LOW) & ICR_DELIVERY_PENDING) != 0;
 }
 
@@ -113,7 +156,7 @@ STATIC INT ApicMapMmio(UINT32 PhysBase) {
 
     UINT64 Phys = PagingLookupVirt(RootTable, VirtBase);
     if (Phys) {
-        GApic.Virt = (volatile VOID*)VirtBase;
+        GApic.Virt = (VOLATILE VOID*)VirtBase;
         return SUCCESS;
     }
 
@@ -125,7 +168,7 @@ STATIC INT ApicMapMmio(UINT32 PhysBase) {
     Phys = PagingLookupVirt(RootTable, VirtBase);
     if (!Phys) return INCORRECT_VALUE;
 
-    GApic.Virt = (volatile VOID*)VirtBase;
+    GApic.Virt = (VOLATILE VOID*)VirtBase;
     return SUCCESS;
 }
 
@@ -165,7 +208,7 @@ INT ApicInit(VOID) {
 }
 
 UINT32 ApicReadReg(UINT32 Reg) {
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         if (ApicIsIcrReg(Reg)) {
             UINT64 Icr = ApicReadIcr();
             if (Reg == LAPIC_ICR_LOW) return (UINT32)Icr;
@@ -176,13 +219,12 @@ UINT32 ApicReadReg(UINT32 Reg) {
         }
         return (UINT32)ReadMSR(ApicOffsetToMsr(Reg));
     }
-
     if (!GApic.Virt) return 0;
     return MmioRead32(GApic.Virt + Reg);
 }
 
 VOID ApicWriteReg(UINT32 Reg, UINT32 Val) {
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         if (Reg == LAPIC_ICR_LOW) {
             UINT64 Icr = ApicReadIcr();
             Icr = (Icr & (0xFFFFFFFFULL << ICR_DEST_FIELD_SHIFT)) | Val;
@@ -198,65 +240,87 @@ VOID ApicWriteReg(UINT32 Reg, UINT32 Val) {
         WriteMSR(ApicOffsetToMsr(Reg), Val);
         return;
     }
-
     if (!GApic.Virt) return;
     MmioWrite32(GApic.Virt + Reg, Val);
 }
 
 VOID ApicEnable(VOID) {
-    if (!GApic.Base && !GApic.X2ApicMode) return;
-
-    if (!GApic.X2ApicMode && !ApicBaseIsEnabled()) {
+    BOOL IsX2 = CurrentCpuIsX2Apic();
+    if (!IsX2 && !GApic.Base) return;
+    
+    if (!IsX2 && !(ReadMSR(IA32_APIC_BASE_MSR) & APIC_BASE_ENABLE)) {
         UINT64 Base = ReadMSR(IA32_APIC_BASE_MSR);
         Base |= APIC_BASE_ENABLE;
         Base = (Base & ~APIC_BASE_ADDR_MASK) | (GApic.Base & APIC_BASE_ADDR_MASK);
         WriteMSR(IA32_APIC_BASE_MSR, Base);
     }
-
-    UINT32 Svr = ApicReadReg(LAPIC_SVR);
+    
+    UINT32 Svr;
+    if (IsX2) {
+        Svr = (UINT32)ReadMSR(X2APIC_MSR_SVR);
+    } else {
+        Svr = ApicReadReg(LAPIC_SVR);
+    }
     Svr |= (1 << 8);
     Svr &= ~0xFF;
     Svr |= 0xFF;
-    ApicWriteReg(LAPIC_SVR, Svr);
-
-    ApicWriteReg(LAPIC_LVT_TIMER, LVT_MASKED);
-    ApicWriteReg(LAPIC_TIMER_INITCNT, 0);
-
-    ApicWriteReg(LAPIC_LVT_LINT0, LVT_MASKED);
-    ApicWriteReg(LAPIC_LVT_LINT1, LVT_MASKED);
-
-    ApicWriteReg(LAPIC_TPR, 0);
-
+    
+    if (IsX2) {
+        WriteMSR(X2APIC_MSR_SVR, Svr);
+        WriteMSR(X2APIC_MSR_LVT_TIMER, LVT_MASKED);
+        WriteMSR(X2APIC_MSR_TIMER_INIT, 0);
+        WriteMSR(X2APIC_MSR_LVT_LINT0, LVT_MASKED);
+        WriteMSR(X2APIC_MSR_LVT_LINT1, LVT_MASKED);
+        WriteMSR(X2APIC_MSR_TPR, 0);
+    } else {
+        ApicWriteReg(LAPIC_SVR, Svr);
+        ApicWriteReg(LAPIC_LVT_TIMER, LVT_MASKED);
+        ApicWriteReg(LAPIC_TIMER_INITCNT, 0);
+        ApicWriteReg(LAPIC_LVT_LINT0, LVT_MASKED);
+        ApicWriteReg(LAPIC_LVT_LINT1, LVT_MASKED);
+        ApicWriteReg(LAPIC_TPR, 0);
+    }
     GApic.Enabled = TRUE;
 }
 
 VOID ApicDisable(VOID) {
     if (!GApic.Enabled) return;
-
-    UINT32 Svr = ApicReadReg(LAPIC_SVR);
+    BOOL IsX2 = CurrentCpuIsX2Apic();
+    UINT32 Svr;
+    if (IsX2) {
+        Svr = (UINT32)ReadMSR(X2APIC_MSR_SVR);
+    } else {
+        Svr = ApicReadReg(LAPIC_SVR);
+    }
     Svr &= ~(1 << 8);
-    ApicWriteReg(LAPIC_SVR, Svr);
-
-    if (GApic.X2ApicMode || GApic.Base) {
+    if (IsX2) {
+        WriteMSR(X2APIC_MSR_SVR, Svr);
+    } else {
+        ApicWriteReg(LAPIC_SVR, Svr);
+    }
+    if (!IsX2 && GApic.Base) {
         UINT64 Base = ReadMSR(IA32_APIC_BASE_MSR);
         Base &= ~APIC_BASE_ENABLE;
         WriteMSR(IA32_APIC_BASE_MSR, Base);
     }
-
     GApic.Enabled = FALSE;
+}
+
+UINT32 ApicGetId(VOID) {
+    if (CurrentCpuIsX2Apic()) {
+        return (UINT32)ReadMSR(X2APIC_MSR_ID);
+    }
+    UINT32 Id = GApic.Virt ? MmioRead32(GApic.Virt + LAPIC_ID) : 0;
+    return (Id >> 24) & 0xFF;
 }
 
 VOID ApicEoi(VOID) {
     if (!GApic.Enabled) return;
-    ApicWriteReg(LAPIC_EOI, 0);
-}
-
-UINT32 ApicGetId(VOID) {
-    if (GApic.X2ApicMode) {
-        return (UINT32)ReadMSR(X2APIC_MSR_ID);
+    if (CurrentCpuIsX2Apic()) {
+        WriteMSR(X2APIC_MSR_EOI, 0);
+    } else {
+        if (GApic.Virt) MmioWrite32(GApic.Virt + LAPIC_EOI, 0);
     }
-    UINT32 Id = ApicReadReg(LAPIC_ID);
-    return (Id >> 24) & 0xFF;
 }
 
 UINT32 ApicGetVersion(VOID) {
@@ -272,7 +336,7 @@ VOID ApicSendIpi(UINT32 ApicId, UINT32 Vector) {
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         ApicWaitIcr();
         ApicWriteIcr(((UINT64)ApicId << ICR_DEST_FIELD_SHIFT) |
                      (Vector & 0xFF) | DELIVERY_FIXED | ICR_DEST_PHYSICAL);
@@ -290,7 +354,7 @@ VOID ApicSendBroadcast(UINT32 Vector) {
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         ApicWaitIcr();
         ApicWriteIcr((Vector & 0xFF) | DELIVERY_FIXED | ICR_DEST_ALL);
     } else {
@@ -306,7 +370,7 @@ VOID ApicSendInit(UINT32 ApicId) {
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         ApicWaitIcr();
         ApicWriteIcr(((UINT64)ApicId << ICR_DEST_FIELD_SHIFT) |
                      DELIVERY_INIT | ICR_LEVEL_ASSERT | ICR_DEST_PHYSICAL);
@@ -332,7 +396,7 @@ VOID ApicSendStartup(UINT32 ApicId, UINT32 Vector) {
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
-    if (GApic.X2ApicMode) {
+    if (CurrentCpuIsX2Apic()) {
         ApicWaitIcr();
         ApicWriteIcr(((UINT64)ApicId << ICR_DEST_FIELD_SHIFT) |
                      ((Vector & 0xFF) | DELIVERY_STARTUP | ICR_DEST_PHYSICAL));
@@ -347,12 +411,12 @@ VOID ApicSendStartup(UINT32 ApicId, UINT32 Vector) {
     SpinLockReleaseIrq(&GApicIcrLock, F);
 }
 
-STATIC const CHAR *ApicGetNodeName(VOID) {
+STATIC CONST CHAR *ApicGetNodeName(VOID) {
     return GApic.X2ApicMode ? "X2APIC" : "LAPIC";
 }
 
 SysDevice *ApicRegisterSysDevice(VOID) {
-    const CHAR *Name = ApicGetNodeName();
+    CONST CHAR *Name = ApicGetNodeName();
 
     SysDevice *Existing = SysDeviceFind(Name);
     if (Existing) return Existing;

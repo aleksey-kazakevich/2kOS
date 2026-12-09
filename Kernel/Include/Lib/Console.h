@@ -11,4 +11,4 @@
  * Returns TRUE if a line was read, FALSE on EOF / read error.
  * Out is always NUL-terminated.
  */
-BOOL PromptLine(const CHAR *Prompt, CHAR *Out, USIZE OutSize, BOOL Echo);
+BOOL PromptLine(CONST CHAR *Prompt, CHAR *Out, USIZE OutSize, BOOL Echo);

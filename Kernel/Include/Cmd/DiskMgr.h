@@ -3,4 +3,4 @@
 #include <Cmd.h>
 
 INT CmdDiskMgrRegister(VOID);
-INT CmdDiskMgrHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdDiskMgrHandler(INT ArgC, CONST CHAR *ArgV[]);

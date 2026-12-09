@@ -28,7 +28,7 @@ STATIC BOOL TcpPortInUse(UINT16 Port, UINT32 Addr);
  * ============================================================================
  */
 
-const CHAR *TcpStateString(TcpState State) {
+CONST CHAR *TcpStateString(TcpState State) {
     switch (State) {
     case TCP_STATE_CLOSED:      return "CLOSED";
     case TCP_STATE_LISTEN:      return "LISTEN";
@@ -176,9 +176,10 @@ TcpSocket *TcpSocketCreate(VOID) {
 VOID TcpSocketDestroy(TcpSocket *S) {
     if (!S) return;
 
-    /* FIX: only unlink if the node is actually in a list */
-    if (S->Node.Next && S->Node.Prev) {
+    if (S->Node.Next != &S->Node && S->Node.Prev != &S->Node) {
+        UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
         ListDel(&S->Node);
+        SpinLockReleaseIrq(&GTcpLock, F);
     }
 
     TcpFlushQueue(&S->SendQueue);
@@ -516,7 +517,7 @@ TcpSocket *TcpAccept(TcpSocket *ListenSock) {
  * ============================================================================
  */
 
-INT TcpSend(TcpSocket *S, const UINT8 *Data, UINT32 Len) {
+INT TcpSend(TcpSocket *S, CONST UINT8 *Data, UINT32 Len) {
     if (!S || !Data || Len == 0) return INCORRECT_VALUE;
     if (S->State != TCP_STATE_ESTABLISHED &&
         S->State != TCP_STATE_CLOSE_WAIT) return INCORRECT_VALUE;

@@ -1,7 +1,7 @@
 #include <MainIncs.h>
 
-INT LastCode = -0; // ;)
 EXTERN(UINTPTR, __stack_chk_guard);
+EXTERN(VOID, KsysChkStart(VOID));
 
 BOOL SimdAvailable = FALSE;
 BOOL AvxAvailable = FALSE;
@@ -43,6 +43,7 @@ VOID InitCmds(VOID) {
     CmdLoginRegister();
     CmdUserRegister();
     CmdSudoRegister();
+    CmdAudioRegister();
 }
 
 VOID InitFs(VOID) {
@@ -63,49 +64,6 @@ VOID CheckBootFlags(VOID) {
     }
 }
 
-STATIC VOID RegisterUserIso(VOID) {
-    if (CmdLineIsFlagSet("nomountuser") || CmdLineIsFlagSet("NOMOUNTUSER")) {
-        return;
-    }
-
-    /* Try a few likely module strings. */
-    struct limine_file *F = NULLPTR;
-
-    STATIC const CHAR *Candidates[] = {
-        "USER.iso",
-        "user.iso",
-        NULLPTR
-    };
-
-    for (INT I = 0; Candidates[I]; I++) {
-        /* Limine module "string" field is the exact string from limine.conf. */
-        F = LimineFindModuleByString(Candidates[I]);
-        if (F) break;
-        /* Also try matching by path (basename may be embedded). */
-        F = LimineFindModuleByPath(Candidates[I]);
-        if (F) break;
-    }
-
-    if (!F) {
-        StdWarnPrintf("useriso: USER.iso module not found, skipping\n");
-        return;
-    }
-
-    if (!F->address || F->size == 0) {
-        StdWarnPrintf("useriso: USER.iso module is empty, skipping\n");
-        return;
-    }
-
-    INT Rc = IsoMountFromMemory(F->address, F->size, "USER");
-    if (Rc != SUCCESS) {
-        StdErrPrintf("useriso: mount failed (%d)\n", Rc);
-        return;
-    }
-}
-
-/* Возвращает TRUE, только если смонтирован хотя бы один том,
- * помеченный в disk.cfg как is_root=1. Смонтированный USER
- * сюда НЕ попадает, потому что у него IsRoot == FALSE. */
 STATIC BOOL VfsHasRootVolumeMounted(VOID) {
     Disk *D = DiskMgrGetFirst();
     while (D) {
@@ -114,61 +72,19 @@ STATIC BOOL VfsHasRootVolumeMounted(VOID) {
             Partition *P = DiskMgrGetPartition(D, I);
             if (P && P->IsRoot) return TRUE;
         }
-        for (UINT32 I = 0; I < D->LogicalCount; I++) {
-            Partition *P = DiskMgrGetLogical(D, I);
-            if (P && P->IsRoot) return TRUE;
-        }
         D = DiskMgrGetNext(D);
     }
     return FALSE;
 }
 
 STATIC VOID EnsureRootFallback(VOID) {
-    /* Проверяем именно is_root-тома, а не любой смонтированный диск.
-     * Смонтированный USER не считается корнем. */
     if (VfsHasRootVolumeMounted()) {
         StdOutPrintf("root: already mounted, fallback not needed\n");
         return;
     }
 
-    /* Если is_root-томов нет, но USER уже смонтирован (RegisterUserIso
-     * мог это сделать), переиспользуем его, а не монтируем повторно. */
-    CHAR UserProbe[] = "USER::/";
-    VfsInode *UserRoot = NULLPTR;
-    BOOL AlreadyMounted = FALSE;
-
-    if (VfsWalk(VfsRootInode, UserProbe, &UserRoot) == SUCCESS) {
-        AlreadyMounted = TRUE;
-        VfsInodeUnref(UserRoot);
-    }
-
-    if (!AlreadyMounted) {
-        Disk *UserDisk = DiskMgrFindDisk("USER");
-        if (!UserDisk) {
-            StdErrPrintf("root: no root volumes, USER is not registered\n");
-            return;
-        }
-        if (!UserDisk->Read) {
-            StdErrPrintf("root: USER disk has no read handler\n");
-            return;
-        }
-
-        INT Rc = VfsMountExNoCd("iso9660", UserDisk,
-                                0, UserDisk->SectorCount,
-                                "USER", &UserRoot);
-        if (Rc != SUCCESS) {
-            StdErrPrintf("root: fallback mount of USER failed (%d)\n", Rc);
-            return;
-        }
-        VfsInodeUnref(UserRoot);
-    }
-
-    /* Не трогаем CWD. Пользователь остаётся на namespace root ("/"),
-     * а USER доступен как "USER::/...". */
-    EnvSet("PATH",  "USER::/");
-    EnvSetPath("USER::/");
-
-    StdOutPrintf("root: USER mounted as fallback (BIN=USER::/, PATH=USER::/)\n");
+    StdOutPrintf("root: no root volume\n");
+    EnvSetPath("");
 }
 
 STATIC VOID CryptoInit(VOID) {
@@ -191,14 +107,9 @@ STATIC VOID DetectCpuFeatures(VOID) {
     }
 }
 
-/* Если CWD после автоматических монтирований уехал в USER (или другой
- * не-корневой том), возвращаем его в namespace root. Вызывается до
- * того, как пользователь увидит приглашение. */
 STATIC VOID NormalizeCwd(VOID) {
     if (!VfsRootInode) return;
     if (VfsCurrentDir == VfsRootInode) return;
-
-    /* Если CWD — это уже namespace root, ничего делать не нужно. */
     if (VfsCurrentDir == NULLPTR) {
         VfsCurrentDir = VfsRootInode;
         VfsInodeRef(VfsCurrentDir);
@@ -206,11 +117,8 @@ STATIC VOID NormalizeCwd(VOID) {
         return;
     }
 
-    /* Простейшая проверка: если CWD принадлежит тому, который не
-     * is_root (например, USER), — сбрасываем в namespace root. */
     CHAR TmpPath[PATH_MAX];
     if (VfsBuildPath(VfsCurrentDir, TmpPath, sizeof(TmpPath)) != SUCCESS) {
-        /* Не смогли построить путь — на всякий случай сбрасываем. */
         VfsInode *Old = VfsCurrentDir;
         VfsCurrentDir = VfsRootInode;
         VfsInodeRef(VfsCurrentDir);
@@ -219,16 +127,58 @@ STATIC VOID NormalizeCwd(VOID) {
         return;
     }
 
-    /* Если путь начинается с "USER::/" — это не корневой том,
-     * сбрасываем в namespace root. Аналогично можно добавить другие
-     * не-корневые тома, если они появятся. */
-    if (StrnCmp(TmpPath, "USER::/", 8) == 0) {
-        VfsInode *Old = VfsCurrentDir;
-        VfsCurrentDir = VfsRootInode;
-        VfsInodeRef(VfsCurrentDir);
-        if (Old) VfsInodeUnref(Old);
-        VfsUpdateCurrentPath();
+    if (StrnCmp(TmpPath, "MOD::/", 6) == 0) return;
+
+    Disk *D = DiskMgrGetFirst();
+    while (D) {
+        if (D->IsRoot) {
+            CHAR Probe[DRIVE_NAME_MAX + 4];
+            SnPrintf(Probe, sizeof(Probe), "%s::/", D->Name);
+            if (StrnCmp(TmpPath, Probe, StrLen(Probe)) == 0) return;
+        }
+        for (UINT32 I = 0; I < D->PartitionCount; I++) {
+            Partition *P = DiskMgrGetPartition(D, I);
+            if (P && P->IsRoot) {
+                CHAR Probe[DRIVE_NAME_MAX + 4];
+                SnPrintf(Probe, sizeof(Probe), "%s::/", P->Name);
+                if (StrnCmp(TmpPath, Probe, StrLen(Probe)) == 0) return;
+            }
+        }
+        D = DiskMgrGetNext(D);
     }
+
+    VfsInode *Old = VfsCurrentDir;
+    VfsCurrentDir = VfsRootInode;
+    VfsInodeRef(VfsCurrentDir);
+    if (Old) VfsInodeUnref(Old);
+    VfsUpdateCurrentPath();
+}
+
+STATIC VOID UsbPollTask(VOID) {
+    for (;;) {
+        TimerSleep(100); 
+        UsbHubPollAll();
+    }
+    TaskExit(0);
+}
+
+VOID InitUsb(VOID) {
+    StdOutPrintf("usb: initializing stack... ");
+
+    if (UsbInit() != SUCCESS) {
+        StdErrPrintf("failed (core init)\n");
+        return;
+    }
+
+    UsbHubInit();
+
+    if (OhciInit() != SUCCESS) {
+        StdWarnPrintf("no OHCI controllers found\n");
+    }
+
+    TaskCreate(UsbPollTask, KSTACK_SIZE, "usb-poll");
+
+    StdOutPrintf("done\n");
 }
 
 VOID KMain(VOID) {
@@ -274,8 +224,8 @@ VOID KMain(VOID) {
     if (GdlInitGpus() != SUCCESS) {
         Fatal("no usable gpu");
     }
+    BootScreenInit();
     CryptoInit();
-    BaseconStartConsoleThread();
     DiskMgrInit();
     DiskMgrInitDisks();
     InitFs();
@@ -285,37 +235,105 @@ VOID KMain(VOID) {
     Ps2MouseInit();
     MouseCursorInit();
     ConsoleSelectionInit();
-
-    /*
-     * Порядок здесь критичен:
-     *   1. DiskCfgInit  — читает disk.cfg, монтирует is_root-тома.
-     *                     На этом шаге is_root-томов может не быть.
-     *   2. RegisterUserIso — монтирует USER (NoCd — CWD не меняется).
-     *   3. EnvLoadRoot  — читает /etc/env.conf из namespace root.
-     *                     Если файла нет, PATH остаётся дефолтным.
-     *   4. EnsureRootFallback — если is_root-томов нет, использует USER
-     *                     как fallback и ставит BIN/PATH=USER::/.
-     *   5. NormalizeCwd — страховка: если CWD случайно уехал в
-     *                     не-корневой том, возвращаем в namespace root.
-     */
+    BaseconStartConsoleThread();
+    ChipsetInit();
+    Ac97Init();
+    AudioInit();
+    InitUsb();
     DiskCfgInit();
-    RegisterUserIso();
-    EnvLoadRoot();
     EnsureRootFallback();
     NormalizeCwd();
+    if (!CmdLineIsFlagSet("noroot") && !CmdLineIsFlagSet("NOROOT")) {
+        CHAR RootName[DRIVE_NAME_MAX];
+        if (VfsCurrentDir == VfsRootInode) {
+            /* 1. Prefer a volume marked is_root. */
+            Disk *D = DiskMgrGetFirst();
+            BOOL Found = FALSE;
+            while (D && !Found) {
+                if (D->IsRoot && D->CfgFsKind != DISKCFG_FS_NONE) {
+                    SnPrintf(RootName, sizeof(RootName), "%s", D->Name);
+                    Found = TRUE;
+                    break;
+                }
+                for (UINT32 I = 0; I < D->PartitionCount && !Found; I++) {
+                    Partition *P = DiskMgrGetPartition(D, I);
+                    if (P && P->IsRoot) {
+                        SnPrintf(RootName, sizeof(RootName), "%s", P->Name);
+                        Found = TRUE;
+                    }
+                }
+                for (UINT32 I = 0; I < D->LogicalCount && !Found; I++) {
+                    Partition *P = DiskMgrGetLogical(D, I);
+                    if (P && P->IsRoot) {
+                        SnPrintf(RootName, sizeof(RootName), "%s", P->Name);
+                        Found = TRUE;
+                    }
+                }
+                D = DiskMgrGetNext(D);
+            }
 
+            /* 2. Fallback: MOD (RAM disk with Limine modules). */
+            if (!Found) {
+                CHAR Probe[] = "MOD::/";
+                VfsInode *Tmp = NULLPTR;
+                if (VfsWalk(VfsRootInode, Probe, &Tmp) == SUCCESS) {
+                    VfsInodeUnref(Tmp);
+                    StrCpy(RootName, "MOD");
+                    Found = TRUE;
+                }
+            }
+
+            if (Found) {
+                VfsCd(&VfsCurrentDir, RootName);
+                StdOutPrintf("root: CWD -> %s\n", RootName);
+            } else {
+                StdWarnPrintf("root: no volume to chdir to; staying on /\n");
+            }
+        }
+    }
+    EnvLoadRoot();
+    LoginConfLoad();
     UserInit();
     UserLoadFromRoot();
     SudoersLoad();
     CmdInit();
+    IntegrityInit();
+    if (IntegrityIsReady()) {
+        if (IntegritySelfTest() != SUCCESS) {
+            Fatal("integrity: selftest failed");
+        }
+        StdOutPrintf("integrity: selftest ok (%u regions, %u chunks)\n",
+                     GKernelRegionCount, IntegrityGetChunkCount());
+    } else {
+        StdWarnPrintf("integrity: no hash data — ksyschk disabled\n");
+    }
     BaseconSetInputCallback(CmdBaseconHandler, NULLPTR);
     InitCmds();
     NetworkInit();          /* Ethernet, ARP, IPv4, ICMP, UDP, TCP, DNS, DHCP, Loopback */
     NetworkLateInit();      /* E1000Init(), Rtl8139Init() — needs PCI, drives NIC hardware */
     DhcpStartOnAllInterfaces(NULLPTR);
-    BaseconSetEnabled(TRUE);
     BaseconSetPromptFixed(TRUE);
-    BaseconClear();
-    BaseconInputStart();
+    {
+    	VfsInode *ShadowProbe = NULLPTR;
+    	if (VfsRootInode &&
+            VfsWalk(VfsRootInode, SHADOW_FILE, &ShadowProbe) != SUCCESS) {
+            StdWarnPrintf("security: %s not found - nobody can log in\n",
+                      SHADOW_FILE);
+            StdWarnPrintf("security: run 'user setuproot' from a root shell "
+                      "or mount a root volume with /etc/shadow\n");
+    	} else if (ShadowProbe) {
+            VfsInodeUnref(ShadowProbe);
+    	}
+    }
+    
+    extern BOOL BaseconEnabled;
+    extern Task *GConsoleOutTask;
+    COMLOG("[1] pre-bootscr: BaseconEnabled=%d kconsole=%p",
+     	BaseconEnabled, GConsoleOutTask);
+    BootScreenShutdown();
+    BaseconSetEnabled(TRUE);
+    SessionStart();
+    
+    CmdExecute("forktest");
     for (;;) Halt();
 }

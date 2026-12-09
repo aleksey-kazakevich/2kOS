@@ -2,10 +2,12 @@
 #include <CpuFeatures.h>
 #include <Mem/Paging.h>
 #include <Lib/String.h>
+#include <Io/StdErr.h>
 #include <SpinLock.h>
 #include <Asm/Cpu.h>
 #include <Basecon.h>
 #include <Return.h>
+#include <Smp.h>
 
 // ============================================================================
 // Global state
@@ -208,7 +210,7 @@ VOID PagingInit(VOID) {
 
     // ---- Read current CR3 / CR4 ----
     UINT64 CR3;
-    __asm__ volatile("mov %%cr3, %0" : "=r"(CR3));
+    __asm__ VOLATILE("mov %%cr3, %0" : "=r"(CR3));
     UINT64 *CurrentRoot = (UINT64*)PhysToVirtPtr((VOID*)(CR3 & PAGE_MASK));
 
     UINT64 Cr4   = ReadCr4();
@@ -622,31 +624,57 @@ VOID PagingDestroyUserAddressSpace(UINT64 *RootTable) {
 // Safe copies to/from user
 // ============================================================================
 
-INT PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, const VOID *Src, USIZE Size) {
+INT PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, CONST VOID *Src, USIZE Size) {
     if (!RootTable || !Src || Size == 0) RETURN(INCORRECT_VALUE);
-
-    // Reject anything that is not strictly inside the user half.
     if (!PagingIsUserAddress(Dest)) RETURN(INCORRECT_VALUE);
     if (!PagingIsUserAddress(Dest + Size - 1)) RETURN(INCORRECT_VALUE);
-
-    const UINT8 *S = (const UINT8 *)Src;
+    
+    CONST UINT8 *S = (CONST UINT8 *)Src;
     UINT64 Cur = Dest;
     USIZE  Left = Size;
-
+    
     while (Left) {
         PagingLookupResult R = PagingLookupVirtEx(RootTable, Cur);
         if (!R.Present) RETURN(NO_OBJECT);
-
-        // Writing into userspace requires a user-writable mapping.
-        if (!(R.Flags & PTE_USER))      RETURN(PERMISSION_DENIED);
-        if (!(R.Flags & PTE_WRITABLE))  RETURN(PERMISSION_DENIED);
-
+        if (!(R.Flags & PTE_USER)) RETURN(PERMISSION_DENIED);
+        
+        // === COW BREAK ===
+        // If the page is read-only, we need to copy it and make it writable.
+        // This is the same logic as in HandleUserPageFault.
+        if (!(R.Flags & PTE_WRITABLE)) {
+            if (R.PageSize != PAGE_SIZE) RETURN(PERMISSION_DENIED);
+            
+            VOID *NewPhys = PhysAllocAllocatePage(PhysAllocGet());
+            if (!NewPhys) RETURN(NO_MEMORY);
+            
+            VOID *NewVirt = (VOID *)PhysToVirt((UINT64)NewPhys);
+            VOID *OldVirt = (VOID *)PhysToVirt(R.Phys & ~(UINT64)(PAGE_SIZE - 1));
+            MemCpy(NewVirt, OldVirt, PAGE_SIZE);
+            
+            UINT64 PageAddr = Cur & ~(UINT64)(PAGE_SIZE - 1);
+            UINT64 Flags = PTE_PRESENT | PTE_USER | PTE_WRITABLE;
+            if (R.Flags & PTE_NO_EXEC) Flags |= PTE_NO_EXEC;
+            
+            PagingUnmapPage(RootTable, PageAddr);
+            if (PagingMapPage(RootTable, PageAddr, (UINT64)NewPhys, Flags) != SUCCESS) {
+                PhysAllocFreePage(PhysAllocGet(), NewPhys);
+                RETURN(IO_ERROR);
+            }
+            
+            // Drop the shared ref on the old page
+            PhysAllocPageUnref(PhysAllocGet(), 
+                (VOID *)(R.Phys & ~(UINT64)(PAGE_SIZE - 1)));
+            
+            // Re-lookup to get the new physical address
+            R = PagingLookupVirtEx(RootTable, Cur);
+            if (!R.Present || !(R.Flags & PTE_WRITABLE)) RETURN(IO_ERROR);
+        }
+        
         UINT64 Off   = Cur & (R.PageSize - 1);
         USIZE  Chunk = (USIZE)(R.PageSize - Off);
         if (Chunk > Left) Chunk = Left;
-
+        
         MemCpy((VOID*)PhysToVirt(R.Phys), S, Chunk);
-
         Cur  += Chunk;
         S    += Chunk;
         Left -= Chunk;
@@ -676,11 +704,111 @@ INT PagingCopyFromUser(UINT64 *RootTable, VOID *Dest, UINT64 Src, USIZE Size) {
         USIZE  Chunk = (USIZE)(R.PageSize - Off);
         if (Chunk > Left) Chunk = Left;
 
-        MemCpy(D, (const VOID*)PhysToVirt(R.Phys), Chunk);
+        MemCpy(D, (CONST VOID*)PhysToVirt(R.Phys), Chunk);
 
         D    += Chunk;
         Cur  += Chunk;
         Left -= Chunk;
     }
     RETURN(SUCCESS);
+}
+
+INT PagingCloneUserCOW(UINT64 *ParentRoot, UINT64 *ChildRoot) {
+    if (!ParentRoot || !ChildRoot) return INCORRECT_VALUE;
+    if (PagingIs5Level()) return NOT_SUPPORTED;
+
+    UINTPTR F = SpinLockAcquireIrq(&GPagingLock);
+
+    struct RollbackEntry {
+        UINT64 *Pt;
+        UINT32  E;
+        UINT32  D;
+        UINT32  P;
+        UINT32  Top;
+        UINT64  OldLeaf;
+    };
+    
+    #define ROLLBACK_MAX 1024
+    struct RollbackEntry Rollback[ROLLBACK_MAX];
+    UINT32 RollbackCount = 0;
+
+    for (UINT32 Top = 0; Top < 256; Top++) {
+        UINT64 TopEntry = ParentRoot[Top];
+        if (!(TopEntry & PTE_PRESENT)) continue;
+        UINT64 *Pdpt = (UINT64 *)PhysToVirtPtr((VOID *)(TopEntry & PAGE_MASK));
+
+        for (UINT32 P = 0; P < 512; P++) {
+            UINT64 PEntry = Pdpt[P];
+            if (!(PEntry & PTE_PRESENT)) continue;
+            if (PEntry & PTE_HUGE) goto RollbackAndReturn;
+            UINT64 *Pd = (UINT64 *)PhysToVirtPtr((VOID *)(PEntry & PAGE_MASK));
+
+            for (UINT32 D = 0; D < 512; D++) {
+                UINT64 DEntry = Pd[D];
+                if (!(DEntry & PTE_PRESENT)) continue;
+                if (DEntry & PTE_HUGE) goto RollbackAndReturn;
+                UINT64 *Pt = (UINT64 *)PhysToVirtPtr((VOID *)(DEntry & PAGE_MASK));
+
+                for (UINT32 E = 0; E < 512; E++) {
+                    UINT64 Leaf = Pt[E];
+                    if (!(Leaf & PTE_PRESENT)) continue;
+                    
+                    UINT64 Virt = ((UINT64)Top << 39) | ((UINT64)P << 30) |
+                                  ((UINT64)D << 21) | ((UINT64)E << 12);
+                    
+                    if (Virt >= USER_ADDR_LIMIT) continue;
+                    
+                    if (!(Leaf & PTE_USER)) continue;
+                    
+                    UINT64 Phys = Leaf & PAGE_MASK;
+
+                    if (RollbackCount < ROLLBACK_MAX) {
+                        Rollback[RollbackCount].Pt      = Pt;
+                        Rollback[RollbackCount].E       = E;
+                        Rollback[RollbackCount].D       = D;
+                        Rollback[RollbackCount].P       = P;
+                        Rollback[RollbackCount].Top     = Top;
+                        Rollback[RollbackCount].OldLeaf = Leaf;
+                        RollbackCount++;
+                    } else {
+                        StdErrPrintf("paging: COW rollback overflow\n");
+                    }
+                    
+                    PhysAllocPageRef(PhysAllocGet(), (VOID *)Phys);
+
+                    UINT64 NewLeaf = (Leaf & ~PTE_WRITABLE) | PTE_PRESENT;
+                    Pt[E] = NewLeaf;
+                    
+                    SmpFlushTLBPage(Virt);
+
+                    INT Rc = PagingMapPageLocked(ChildRoot, Virt, Phys, NewLeaf);
+                    if (Rc != SUCCESS) {
+                        PhysAllocPageUnref(PhysAllocGet(), (VOID *)Phys);
+                        goto RollbackAndReturn;
+                    }
+                }
+            }
+        }
+    }
+
+    SpinLockReleaseIrq(&GPagingLock, F);
+    return SUCCESS;
+
+RollbackAndReturn:
+    for (UINT32 I = 0; I < RollbackCount; I++) {
+        UINT64 *Pt      = Rollback[I].Pt;
+        UINT32  E       = Rollback[I].E;
+        UINT64  OldLeaf = Rollback[I].OldLeaf;
+
+        UINT64 Virt = ((UINT64)Rollback[I].Top << 39) |
+                      ((UINT64)Rollback[I].P   << 30) |
+                      ((UINT64)Rollback[I].D   << 21) |
+                      ((UINT64)Rollback[I].E   << 12);
+
+        Pt[E] = OldLeaf;
+        InvalidateTLBPage(Virt);
+    }
+
+    SpinLockReleaseIrq(&GPagingLock, F);
+    return NO_MEMORY;
 }

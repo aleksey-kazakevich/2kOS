@@ -37,7 +37,7 @@ typedef struct Mutex {
      * touching the wait queue under the spinlock on the common
      * no-waiter case.
      */
-    volatile UINT32 State;
+    VOLATILE UINT32 State;
 
     /* Owner while locked. NULL when free. */
     Task *Owner;
@@ -52,10 +52,10 @@ typedef struct Mutex {
     ListHead Waiters;
 
     /* Diagnostics. */
-    const CHAR *Name;
+    CONST CHAR *Name;
 } Mutex;
 
-VOID MutexInit(Mutex *M, const CHAR *Name);
+VOID MutexInit(Mutex *M, CONST CHAR *Name);
 VOID MutexLock(Mutex *M);
 BOOL MutexTryLock(Mutex *M);
 VOID MutexUnlock(Mutex *M);

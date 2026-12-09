@@ -303,8 +303,8 @@ STATIC VOID RtlReceive(Rtl8139Device *D) {
     UINTPTR F = SpinLockAcquireIrq(&D->RxLock);
 
     while (!(RtlRead8(D, RTL_CR) & RTL_CR_BUFE)) {
-        UINT16 Status = *(volatile UINT16*)(D->RxBufVirt + D->RxOffset);
-        UINT16 Length = *(volatile UINT16*)(D->RxBufVirt + D->RxOffset + 2);
+        UINT16 Status = *(VOLATILE UINT16*)(D->RxBufVirt + D->RxOffset);
+        UINT16 Length = *(VOLATILE UINT16*)(D->RxBufVirt + D->RxOffset + 2);
 
         if (Length == 0 || Length > D->RxBufLen) break;
 

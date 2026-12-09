@@ -15,7 +15,7 @@
 #define APIC_TIMER_DIVISOR      16
 
 STATIC struct {
-    volatile UINT8 *Base;
+    VOLATILE UINT8 *Base;
     UINT64 FrequencyHz;
     UINT64 PeriodFs;
     BOOL Is64Bit;
@@ -23,8 +23,8 @@ STATIC struct {
     KDriver *Driver;
 } GHpet = {0};
 
-STATIC volatile UINT64 *HpetReg64(UINT32 Offset) {
-    return (volatile UINT64 *)(GHpet.Base + Offset);
+STATIC VOLATILE UINT64 *HpetReg64(UINT32 Offset) {
+    return (VOLATILE UINT64 *)(GHpet.Base + Offset);
 }
 
 STATIC BOOL HpetValidateTable(HPET *Table) {
@@ -70,7 +70,7 @@ INT HpetInit(VOID) {
     UINT64 Hhdm = LimineGetHHDMOffset();
     UINT64 PhysBase = Table->BaseAddress;
     UINT64 VirtBase = PhysToVirt(PhysBase);
-    GHpet.Base = (volatile UINT8 *)VirtBase;
+    GHpet.Base = (VOLATILE UINT8 *)VirtBase;
 
     Cap = MmioRead64(HpetReg64(HPET_REG_CAPABILITIES));
 
@@ -101,8 +101,8 @@ INT HpetInit(VOID) {
 
     // We check that the counter is actually incremented.
     UINT64 C1 = HpetReadCounter();
-    for (volatile INT I = 0; I < 1000000; I++) {
-        asm volatile("pause");
+    for (VOLATILE INT I = 0; I < 1000000; I++) {
+        asm VOLATILE("pause");
     }
     UINT64 C2 = HpetReadCounter();
 
@@ -132,7 +132,7 @@ UINT64 HpetReadCounter(VOID) {
     if (!GHpet.Base) {
         return 0;
     }
-    volatile UINT64 *Reg = HpetReg64(HPET_REG_COUNTER);
+    VOLATILE UINT64 *Reg = HpetReg64(HPET_REG_COUNTER);
     UINT64 Val = *Reg;
     if (!GHpet.Is64Bit) {
         Val &= 0xFFFFFFFFULL;
@@ -172,7 +172,7 @@ UINT64 HpetTicksForMs(UINT32 Ms) {
 
 STATIC VOID HpetWaitTicks(UINT64 Target) {
     while (HpetReadCounter() < Target) {
-        asm volatile("pause");
+        asm VOLATILE("pause");
     }
 }
 
@@ -207,7 +207,7 @@ UINT64 HpetCalibrateTsc(VOID) {
     UINT64 TscEnd;
     UINT64 HpetStart;
     UINT64 HpetEnd;
-    const UINT32 CalMs = 10;
+    CONST UINT32 CalMs = 10;
 
     if (!GHpet.Available) {
         return 0;

@@ -40,7 +40,7 @@ static INT RamDiskRead(Disk *Self, UINT64 Lba, UINT32 Count, VOID *Buf) {
     return SUCCESS;
 }
 
-static INT RamDiskWrite(Disk *Self, UINT64 Lba, UINT32 Count, const VOID *Buf) {
+static INT RamDiskWrite(Disk *Self, UINT64 Lba, UINT32 Count, CONST VOID *Buf) {
     if (!Self || !Buf) return DEVICE_INVALID;
 
     RamDiskData *Rd = (RamDiskData *)Self->DriverData;
@@ -64,7 +64,7 @@ static INT RamDiskFlush(Disk *Self) {
  * Create / Destroy
  * ============================================================================ */
 
-Disk *RamDiskCreate(const CHAR *Name, UINT64 SizeBytes) {
+Disk *RamDiskCreate(CONST CHAR *Name, UINT64 SizeBytes) {
     if (!Name || Name[0] == '\0') return NULLPTR;
     if (SizeBytes == 0) return NULLPTR;
 

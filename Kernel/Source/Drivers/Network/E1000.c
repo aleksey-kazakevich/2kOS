@@ -119,7 +119,7 @@ typedef struct ATTRIBUTE(packed) E1000RxDesc {
 typedef struct E1000Device {
     NetworkDevice    NetDev;
     PciDevice       *Pci;
-    volatile UINT32 *Mmio;
+    VOLATILE UINT32 *Mmio;
     UINT64           MmioPhys;
 
     E1000TxDesc      *TxRing;
@@ -163,11 +163,11 @@ STATIC UINT32      GE1000Count = 0;
  */
 
 STATIC INLINE UINT32 E1000Read(E1000Device *D, UINT32 Reg) {
-    return *(volatile UINT32*)((UINT8*)D->Mmio + Reg);
+    return *(VOLATILE UINT32*)((UINT8*)D->Mmio + Reg);
 }
 
 STATIC INLINE VOID E1000Write(E1000Device *D, UINT32 Reg, UINT32 Val) {
-    *(volatile UINT32*)((UINT8*)D->Mmio + Reg) = Val;
+    *(VOLATILE UINT32*)((UINT8*)D->Mmio + Reg) = Val;
 }
 
 STATIC INLINE VOID E1000Flush(E1000Device *D) {
@@ -488,7 +488,7 @@ STATIC INT E1000Attach(PciDevice *Pci) {
     if (Bar == 0) return DEVICE_INVALID;
 
     D->MmioPhys = Bar & ~0xF;
-    D->Mmio     = (volatile UINT32*)PhysToVirt(D->MmioPhys);
+    D->Mmio     = (VOLATILE UINT32*)PhysToVirt(D->MmioPhys);
     if (!D->Mmio) return NO_MEMORY;
 
     if (!E1000Reset(D)) return DEVICE_ERROR;

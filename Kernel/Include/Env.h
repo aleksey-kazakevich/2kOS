@@ -22,13 +22,13 @@ VOID EnvInit(VOID);
 VOID EnvLoadRoot(VOID);       /* reads ENV_FILE_PATH from the current root */
 
 /* Read/write a single variable. */
-const CHAR *EnvGet(const CHAR *Name);                /* NULLPTR if missing   */
-INT         EnvSet(const CHAR *Name, const CHAR *Value);
-INT         EnvUnset(const CHAR *Name);
+CONST CHAR *EnvGet(CONST CHAR *Name);                /* NULLPTR if missing   */
+INT         EnvSet(CONST CHAR *Name, CONST CHAR *Value);
+INT         EnvUnset(CONST CHAR *Name);
 
 /* PATH helpers. */
-const CHAR *EnvGetPath(VOID);                         /* never NULLPTR       */
-INT         EnvSetPath(const CHAR *Path);
+CONST CHAR *EnvGetPath(VOID);                         /* never NULLPTR       */
+INT         EnvSetPath(CONST CHAR *Path);
 
 /*
  * Resolve an executable name against PATH.
@@ -42,7 +42,16 @@ INT         EnvSetPath(const CHAR *Path);
  * Returns SUCCESS and fills OutPath with the full VFS path
  * (e.g. "SATA1::/bin/echo") if found.
  */
-INT EnvResolveExec(const CHAR *Name, CHAR *OutPath, USIZE OutSize);
+INT EnvResolveExec(CONST CHAR *Name, CHAR *OutPath, USIZE OutSize);
+
+/* Parse key=value lines from an in-memory buffer.
+ * Used by EnvLoadRoot (Limine module fallback) and by any kernel
+ * code that needs to read a config from a non-VFS source. */
+VOID EnvParseBuffer(CONST CHAR *Buf, USIZE Len);
+
+/* Try to find executable in Limine modules.
+ * Returns SUCCESS and fills OutModuleName if found. */
+INT EnvFindInModules(CONST CHAR *Name, CHAR *OutModuleName, USIZE OutSize);
 
 /* Debug: dump all variables to stdout. */
 VOID EnvDump(VOID);

@@ -98,6 +98,8 @@
 
 #define SATA_ATA_CMD_READ_DMA_EX      0x25
 #define SATA_ATA_CMD_WRITE_DMA_EX     0x35
+#define SATA_ATA_CMD_READ_DMA         0xC8
+#define SATA_ATA_CMD_WRITE_DMA        0xCA
 #define SATA_ATA_CMD_IDENTIFY         0xEC
 #define SATA_ATA_CMD_IDENTIFY_PACKET  0xA1   /* ATAPI */
 #define SATA_ATA_CMD_PACKET           0xA0   /* ATAPI */
@@ -198,7 +200,7 @@ typedef struct {
     UINT32 ResVd;
 } ATTRIBUTE(packed) FisDmaSetup;
 
-typedef volatile struct {
+typedef VOLATILE struct {
     UINT32 Clb;
     UINT32 Clbu;
     UINT32 Fb;
@@ -220,7 +222,7 @@ typedef volatile struct {
     UINT32 Vendor[4];
 } ATTRIBUTE(packed) HbaPort;
 
-typedef volatile struct {
+typedef VOLATILE struct {
     UINT32 Cap;
     UINT32 Ghc;
     UINT32 Is;
@@ -237,7 +239,7 @@ typedef volatile struct {
     HbaPort Ports[32];
 } ATTRIBUTE(packed) HbaMem;
 
-typedef volatile struct {
+typedef VOLATILE struct {
     FisDmaSetup DsFis;
     UINT8 Pad0[4];
     FisPioSetup PsFis;
@@ -289,9 +291,9 @@ typedef enum {
 } SataPortStatus;
 
 typedef struct {
-    volatile BOOL Active;
-    volatile BOOL Done;
-    volatile INT Result;
+    VOLATILE BOOL Active;
+    VOLATILE BOOL Done;
+    VOLATILE INT Result;
     Task *Task;
     SpinLock SleepLock;
 } SataSlotWait;
@@ -304,14 +306,14 @@ typedef struct SataPort {
     UINT64 PhysBuffers[SATA_CMD_SLOTS];
     VOID *VirtBuffers[SATA_CMD_SLOTS];
     SataSlotWait SlotWait[SATA_CMD_SLOTS];
-    volatile INT BufferSemaphore;
-    volatile INT BufferLocks[8];
-    volatile INT PortLock;
+    VOLATILE INT BufferSemaphore;
+    VOLATILE INT BufferLocks[8];
+    VOLATILE INT PortLock;
     SataPortStatus Status;
     UINT32 SectorSize;
     UINT64 TotalSectors;
     INT SupportsLba48;
-    volatile UINT32 ErrorCount;
+    VOLATILE UINT32 ErrorCount;
     INT PortNum;
 
     /* --- ATAPI --- */
@@ -329,7 +331,7 @@ typedef struct SataPort {
 
 INT SataInit(VOID);
 INT SataPortRead(SataPort *Port, UINT64 Lba, UINT32 Count, VOID *Buffer);
-INT SataPortWrite(SataPort *Port, UINT64 Lba, UINT32 Count, const VOID *Buffer);
+INT SataPortWrite(SataPort *Port, UINT64 Lba, UINT32 Count, CONST VOID *Buffer);
 SataPort *SataGetPort(INT PortNum);
 VOID SataIrqHandler(VOID);
 

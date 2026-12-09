@@ -16,7 +16,7 @@ STATIC INLINE VOID OutChar(PrintfState *State, CHAR C) {
     State->Written++;
 }
 
-STATIC VOID OutString(PrintfState *State, const CHAR *S, USIZE Len) {
+STATIC VOID OutString(PrintfState *State, CONST CHAR *S, USIZE Len) {
     if (Len == (USIZE)-1) {
 	while (*S) {
 	    OutChar(State, *S++);
@@ -37,9 +37,9 @@ STATIC VOID OutReverse(CHAR *Start, CHAR *End) {
 }
 
 STATIC CHAR *IToABase(UINT64 Num, CHAR *Buf, INT Base, INT Upper) {
-    const CHAR *DigitsLower = "0123456789abcdef";
-    const CHAR *DigitsUpper = "0123456789ABCDEF";
-    const CHAR *Digits = Upper ? DigitsUpper : DigitsLower;
+    CONST CHAR *DigitsLower = "0123456789abcdef";
+    CONST CHAR *DigitsUpper = "0123456789ABCDEF";
+    CONST CHAR *Digits = Upper ? DigitsUpper : DigitsLower;
     CHAR *P = Buf;
     if (Num == 0) {
 	*P++ = '0';
@@ -86,7 +86,7 @@ STATIC VOID OutNum(PrintfState *State, UINT64 Num, INT Base, INT Width, BOOL Zer
     }
 }
 
-INT VsnPrintf(CHAR *Str, USIZE Size, const CHAR *Fmt, VA_LIST Args) {
+INT VsnPrintf(CHAR *Str, USIZE Size, CONST CHAR *Fmt, VA_LIST Args) {
     PrintfState State;
     State.Str = Str;
     State.Size = Size;
@@ -279,7 +279,7 @@ INT VsnPrintf(CHAR *Str, USIZE Size, const CHAR *Fmt, VA_LIST Args) {
     return State.Written;
 }
 
-INT SnPrintf(CHAR *Str, USIZE Size, const CHAR *Fmt, ...) {
+INT SnPrintf(CHAR *Str, USIZE Size, CONST CHAR *Fmt, ...) {
     VA_LIST Args;
     VaStart(Args, Fmt);
     INT Result = VsnPrintf(Str, Size, Fmt, Args);
@@ -287,7 +287,7 @@ INT SnPrintf(CHAR *Str, USIZE Size, const CHAR *Fmt, ...) {
     return Result;
 }
 
-INT SbSPrintf(CHAR *Str, const CHAR *Fmt, ...) {
+INT SbSPrintf(CHAR *Str, CONST CHAR *Fmt, ...) {
     VA_LIST Args;
     VaStart(Args, Fmt);
     INT Result = VsnPrintf(Str, 0x7FFFFFFF, Fmt, Args);

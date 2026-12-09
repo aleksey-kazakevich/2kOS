@@ -25,14 +25,14 @@ STATIC VOID CmdFormatPrintHelp(VOID) {
     StdOutPrintf("\n");
 }
 
-STATIC BOOL FormatIsKnownFs(const CHAR *FsType) {
+STATIC BOOL FormatIsKnownFs(CONST CHAR *FsType) {
     return StrCaseCmp(FsType, "exfat") == 0 ||
            StrCaseCmp(FsType, "fat32") == 0;
 }
 
-INT CmdFormatHandler(INT ArgC, const CHAR *ArgV[]) {
-    const CHAR *DiskName;
-    const CHAR *FsType;
+INT CmdFormatHandler(INT ArgC, CONST CHAR *ArgV[]) {
+    CONST CHAR *DiskName;
+    CONST CHAR *FsType;
     Disk *D;
     UINT64 StartLba = 0;
     UINT64 SectorCount = 0;

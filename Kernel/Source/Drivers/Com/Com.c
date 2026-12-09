@@ -164,7 +164,7 @@ VOID ComPutChar(ComDevice *Dev, CHAR C) {
     SpinLockAcquire(&Dev->Lock);
     
     while (!(ComReadReg(Dev, COM_LSR) & COM_LSR_TX_EMPTY)) {
-        asm volatile ("pause");
+        asm VOLATILE ("pause");
     }
     
     // Sending a byte
@@ -173,7 +173,7 @@ VOID ComPutChar(ComDevice *Dev, CHAR C) {
     SpinLockRelease(&Dev->Lock);
 }
 
-VOID ComPutString(ComDevice *Dev, const CHAR *Str) {
+VOID ComPutString(ComDevice *Dev, CONST CHAR *Str) {
     if (!Dev || !Str) return;
     
     while (*Str) {
@@ -184,7 +184,7 @@ VOID ComPutString(ComDevice *Dev, const CHAR *Str) {
     }
 }
 
-INT ComPrintf(ComDevice *Dev, const CHAR *Fmt, ...) {
+INT ComPrintf(ComDevice *Dev, CONST CHAR *Fmt, ...) {
     if (!Dev || !Fmt) RETURN(INCORRECT_VALUE);
     
     CHAR Buffer[1024];
@@ -212,7 +212,7 @@ CHAR ComGetChar(ComDevice *Dev) {
     SpinLockAcquire(&Dev->Lock);
     
     while (!ComDataAvailable(Dev)) {
-        asm volatile ("pause");
+        asm VOLATILE ("pause");
     }
     
     CHAR C = (CHAR)ComReadReg(Dev, COM_DATA);
@@ -240,7 +240,7 @@ VOID ComFlush(ComDevice *Dev) {
     SpinLockAcquire(&Dev->Lock);
     
     while (!(ComReadReg(Dev, COM_LSR) & COM_LSR_TX_IDLE)) {
-        asm volatile ("pause");
+        asm VOLATILE ("pause");
     }
     
     SpinLockRelease(&Dev->Lock);

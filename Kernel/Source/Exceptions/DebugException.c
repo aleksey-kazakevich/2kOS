@@ -12,12 +12,12 @@
 
 STATIC INLINE UINT64 ReadDr6(VOID) {
     UINT64 Val;
-    asm volatile("mov %%dr6, %0" : "=r"(Val));
+    asm VOLATILE("mov %%dr6, %0" : "=r"(Val));
     return Val;
 }
 
 STATIC INLINE VOID WriteDr6(UINT64 Val) {
-    asm volatile("mov %0, %%dr6" : : "r"(Val));
+    asm VOLATILE("mov %0, %%dr6" : : "r"(Val));
 }
 
 VOID DebugExceptionHandler(InterruptFrame *Frame) {

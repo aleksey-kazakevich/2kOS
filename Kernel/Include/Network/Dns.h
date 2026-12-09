@@ -75,12 +75,12 @@ typedef struct DnsQuery {
 INT  DnsInit(VOID);
 VOID DnsSetNameserver(UINT32 Ns);
 
-INT  DnsResolve(const CHAR *Domain, UINT32 *OutIp);
-INT  DnsResolveAsync(const CHAR *Domain,
+INT  DnsResolve(CONST CHAR *Domain, UINT32 *OutIp);
+INT  DnsResolveAsync(CONST CHAR *Domain,
                      VOID (*Callback)(UINT32 Ip, VOID *Arg),
                      VOID *Arg);
 
 VOID DnsCacheClear(VOID);
 VOID DnsTick(VOID);
 
-const CHAR *DnsRCodeString(UINT16 RCode);
+CONST CHAR *DnsRCodeString(UINT16 RCode);

@@ -37,8 +37,8 @@ typedef struct ATTRIBUTE(packed) EthernetHeader {
  * Well-known MAC addresses. Declared as arrays so they can be used
  * directly in MemCpy / MemCmp without taking their address.
  */
-extern const UINT8 ETH_MAC_BROADCAST[NETWORK_ETH_ALEN];
-extern const UINT8 ETH_MAC_ZERO[NETWORK_ETH_ALEN];
+extern CONST UINT8 ETH_MAC_BROADCAST[NETWORK_ETH_ALEN];
+extern CONST UINT8 ETH_MAC_ZERO[NETWORK_ETH_ALEN];
 
 /*
  * ============================================================================
@@ -76,7 +76,7 @@ VOID EthernetUnregisterProtocol(UINT16 Type);
  * MAC helpers.
  */
 VOID EthernetMacNTop(UINT8 *Mac, CHAR *Buf, UINT32 Size);
-INT  EthernetMacPTon(const CHAR *Str, UINT8 *Mac);
+INT  EthernetMacPTon(CONST CHAR *Str, UINT8 *Mac);
 BOOL EthernetMacEqual(UINT8 *Mac1, UINT8 *Mac2);
-BOOL EthernetIsMulticast(const UINT8 *Mac);
-BOOL EthernetIsBroadcast(const UINT8 *Mac);
+BOOL EthernetIsMulticast(CONST UINT8 *Mac);
+BOOL EthernetIsBroadcast(CONST UINT8 *Mac);

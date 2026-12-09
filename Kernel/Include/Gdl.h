@@ -51,11 +51,11 @@ typedef struct GdlOps {
     INT (*FillRect)(GdlLayer *Layer, INT32 X, INT32 Y,
                     UINT32 W, UINT32 H, UINT32 Argb);
     INT (*Blit)    (GdlLayer *Layer, INT32 X, INT32 Y,
-                    UINT32 W, UINT32 H, const UINT32 *Src);
+                    UINT32 W, UINT32 H, CONST UINT32 *Src);
     INT (*SetCursor)(GdlLayer *Layer, INT32 X, INT32 Y,
-                     UINT32 W, UINT32 H, const UINT32 *Argb, BOOL Visible);
+                     UINT32 W, UINT32 H, CONST UINT32 *Argb, BOOL Visible);
     INT (*Present)  (GdlLayer *Layer, BOOL FullRedraw);
-    INT (*SetMode)  (GdlLayer *Layer, const GdlMode *Mode);
+    INT (*SetMode)  (GdlLayer *Layer, CONST GdlMode *Mode);
     INT (*ReadPixel)(GdlLayer *Layer, INT32 X, INT32 Y, UINT32 *OutArgb);
 } GdlOps;
 
@@ -90,7 +90,7 @@ struct GdlLayer {
         INT32  X0, Y0, X1, Y1;
     } Dirty[GDL_MAX_DIRTY_RECTS];
     UINT32           DirtyCount;
-    volatile BOOL    DirtyFull;
+    VOLATILE BOOL    DirtyFull;
 };
 
 struct GdlDevice {
@@ -135,14 +135,14 @@ struct GdlDevice {
     UINT32      Priority;
 };
 
-INT GdlRegisterDevice(const CHAR *Name, const GdlMode *Mode,
+INT GdlRegisterDevice(CONST CHAR *Name, CONST GdlMode *Mode,
                       UINT32 Flags, GdlOps *Ops, VOID *Private);
-GdlDevice *GdlFindDevice(const CHAR *Name);
+GdlDevice *GdlFindDevice(CONST CHAR *Name);
 GdlDevice *GdlGetPrimaryDevice(VOID);
 INT GdlUnregisterDevice(GdlDevice *Dev);
 VOID GdlInit(VOID);
 INT GdlInitGpus(VOID);
-INT GdlSwitchGpu(const CHAR *Name);
+INT GdlSwitchGpu(CONST CHAR *Name);
 
 typedef struct {
     CHAR   Name[GDL_NAME_MAX];
@@ -150,9 +150,9 @@ typedef struct {
     BOOL   IsPrimary;
 } GdlGpuInfo;
 UINT32 GdlGpuEnumerate(GdlGpuInfo *Out, UINT32 Max);
-VOID GdlSetDevicePriority(const CHAR *Name, UINT32 Priority);
+VOID GdlSetDevicePriority(CONST CHAR *Name, UINT32 Priority);
 
-INT  GdlCreateLayer(GdlDevice *Dev, UINT32 Index, const CHAR *Name);
+INT  GdlCreateLayer(GdlDevice *Dev, UINT32 Index, CONST CHAR *Name);
 INT  GdlDeleteLayer(GdlDevice *Dev, UINT32 Index);
 INT  GdlEnableLayer(GdlLayer *Layer);
 INT  GdlDisableLayer(GdlLayer *Layer);
@@ -161,24 +161,24 @@ GdlLayer *GdlLayerOf(UINT32 Index);
 INT GdlFillRect(GdlLayer *Layer, INT32 X, INT32 Y,
                 UINT32 W, UINT32 H, UINT32 Argb);
 INT GdlBlit    (GdlLayer *Layer, INT32 X, INT32 Y,
-                UINT32 W, UINT32 H, const UINT32 *Src);
+                UINT32 W, UINT32 H, CONST UINT32 *Src);
 INT GdlPutPixel(GdlLayer *Layer, INT32 X, INT32 Y, UINT32 Argb);
 INT GdlGetPixel(GdlLayer *Layer, INT32 X, INT32 Y, UINT32 *OutArgb);
 INT GdlDrawRect(GdlLayer *Layer, INT32 X, INT32 Y,
                 UINT32 W, UINT32 H, UINT32 Argb);
 INT GdlClearLayer(GdlLayer *Layer, UINT32 Argb);
-INT GdlDrawString(GdlLayer *Layer, const CHAR *Str,
+INT GdlDrawString(GdlLayer *Layer, CONST CHAR *Str,
                   INT32 X, INT32 Y, UINT32 FgArgb, UINT32 BgArgb);
 INT GdlDrawChar  (GdlLayer *Layer, CHAR C, INT32 X, INT32 Y,
                   UINT32 FgArgb, UINT32 BgArgb);
-INT GdlDrawBitmap(GdlLayer *Layer, const UINT32 *Src,
+INT GdlDrawBitmap(GdlLayer *Layer, CONST UINT32 *Src,
                   UINT32 BmpW, UINT32 BmpH, INT32 X, INT32 Y);
-INT GdlDrawBitmapScaled(GdlLayer *Layer, const UINT32 *Src,
+INT GdlDrawBitmapScaled(GdlLayer *Layer, CONST UINT32 *Src,
                         UINT32 SrcW, UINT32 SrcH,
                         UINT32 DstW, UINT32 DstH, INT32 X, INT32 Y);
 
 INT GdlCursorSet   (GdlLayer *Layer, INT32 X, INT32 Y,
-                    UINT32 W, UINT32 H, const UINT32 *Argb);
+                    UINT32 W, UINT32 H, CONST UINT32 *Argb);
 INT GdlCursorShow  (GdlLayer *Layer);
 INT GdlCursorHide  (GdlLayer *Layer);
 

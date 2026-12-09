@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdSudoRegister(VOID);
-INT CmdSudoHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdSudoHandler(INT ArgC, CONST CHAR *ArgV[]);

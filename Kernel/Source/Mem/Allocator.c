@@ -59,19 +59,19 @@ STATIC VOID HeapCanaryInit(VOID) {
     UINT64 Seed = 0;
 
     UINT64 Rbp;
-    __asm__ volatile ("mov %%rbp, %0" : "=r"(Rbp));
+    __asm__ VOLATILE ("mov %%rbp, %0" : "=r"(Rbp));
     Seed ^= Rbp;
 
     UINT64 Rsp;
-    __asm__ volatile ("mov %%rsp, %0" : "=r"(Rsp));
+    __asm__ VOLATILE ("mov %%rsp, %0" : "=r"(Rsp));
     Seed ^= Rsp;
 
     UINT64 Tsc;
-    __asm__ volatile ("rdtsc" : "=A"(Tsc));
+    __asm__ VOLATILE ("rdtsc" : "=A"(Tsc));
     Seed ^= Tsc;
 
     UINT64 Cr3;
-    __asm__ volatile ("mov %%cr3, %0" : "=r"(Cr3));
+    __asm__ VOLATILE ("mov %%cr3, %0" : "=r"(Cr3));
     Seed ^= Cr3;
 
     UINT64 State = Seed;

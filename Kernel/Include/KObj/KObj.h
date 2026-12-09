@@ -26,7 +26,7 @@ struct KObj;
 
 typedef struct KObjOperations {
     INT  (*Read)(struct KObj *Obj, UINT64 Offset, VOID *Buf, UINT32 Size, UINT32 *Read);
-    INT  (*Write)(struct KObj *Obj, UINT64 Offset, const VOID *Buf, UINT32 Size, UINT32 *Written);
+    INT  (*Write)(struct KObj *Obj, UINT64 Offset, CONST VOID *Buf, UINT32 Size, UINT32 *Written);
     INT  (*Ioctl)(struct KObj *Obj, UINT32 Cmd, VOID *Arg);
     VOID (*Close)(struct KObj *Obj);
     VOID (*Destroy)(struct KObj *Obj);
@@ -44,7 +44,7 @@ typedef struct KObj {
 
     KObjOperations *Ops;
     VOID   *Private;
-    volatile UINT32 RefCount;
+    VOLATILE UINT32 RefCount;
 
     struct KObj *Parent;
     ListHead Children;
@@ -64,13 +64,13 @@ VOID  KObjInit(VOID);
 KObj *KObjGetRoot(VOID);
 
 /* --- Registration --- */
-KObj *KObjCreate(KObj *Parent, const CHAR *Name, KObjType Type,
+KObj *KObjCreate(KObj *Parent, CONST CHAR *Name, KObjType Type,
                  KObjOperations *Ops, VOID *Private);
 VOID  KObjDestroy(KObj *Obj);   /* forcibly destroys with all children */
 
 /* --- Lookup --- */
-KObj *KObjFindByPath(const CHAR *Path);
-KObj *KObjFindByPathRelative(KObj *Base, const CHAR *Path);
+KObj *KObjFindByPath(CONST CHAR *Path);
+KObj *KObjFindByPathRelative(KObj *Base, CONST CHAR *Path);
 
 /* --- Refcount --- */
 VOID KObjRef(KObj *Obj);

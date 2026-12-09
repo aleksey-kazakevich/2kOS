@@ -9,7 +9,7 @@
 #include <Return.h>
 #include <Idt.h>
 
-STATIC volatile BOOL GHalIrqReady = FALSE;
+STATIC VOLATILE BOOL GHalIrqReady = FALSE;
 
 /* ============================================================================ */
 /* Init                                                                        */

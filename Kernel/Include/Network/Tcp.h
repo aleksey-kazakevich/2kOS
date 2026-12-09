@@ -82,7 +82,7 @@ typedef enum {
     TCP_STATE_TIME_WAIT    = 10,
 } TcpState;
 
-const CHAR *TcpStateString(TcpState State);
+CONST CHAR *TcpStateString(TcpState State);
 
 /*
  * ============================================================================
@@ -223,7 +223,7 @@ INT TcpListen(TcpSocket *Sock, INT BackLog);
 INT TcpConnect(TcpSocket *Sock, UINT32 Addr, UINT16 Port);
 TcpSocket *TcpAccept(TcpSocket *ListenSock);
 
-INT TcpSend(TcpSocket *Sock, const UINT8 *Data, UINT32 Len);
+INT TcpSend(TcpSocket *Sock, CONST UINT8 *Data, UINT32 Len);
 INT TcpRecv(TcpSocket *Sock, UINT8 *Buf, UINT32 Len);
 
 INT TcpClose(TcpSocket *Sock);

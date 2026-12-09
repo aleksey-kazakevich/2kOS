@@ -67,7 +67,7 @@ VOID MutexUnregister(Mutex *M) {
  * Init
  * ========================================================================== */
 
-VOID MutexInit(Mutex *M, const CHAR *Name) {
+VOID MutexInit(Mutex *M, CONST CHAR *Name) {
     if (!M) return;
     M->State   = 0;
     M->Owner   = NULLPTR;
@@ -94,7 +94,7 @@ STATIC INLINE BOOL InIrqContext(VOID) {
      * instead of silently deadlocking.
      */
     UINT64 Rflags;
-    asm volatile ("pushfq; popq %0" : "=r"(Rflags));
+    asm VOLATILE ("pushfq; popq %0" : "=r"(Rflags));
     return (Rflags & (1ULL << 9)) == 0 && GetCurrentTask() != NULLPTR
         ? FALSE   /* IF=0 but we're in a thread that disabled them: allowed */
         : FALSE;

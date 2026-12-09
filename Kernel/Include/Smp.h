@@ -37,3 +37,7 @@ VOID StopOtherCpus(VOID);
 
 // For convenience, how many CPUs are online
 UINT32 SmpGetOnlineCount(VOID);
+
+VOID SmpTlbFlushInit(VOID);
+VOID SmpFlushTLBPage(UINT64 VirtAddr);
+VOID SmpFlushTLBAll(VOID);

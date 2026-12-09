@@ -23,7 +23,7 @@ typedef struct {
 } IsoFileDisk;
 
 typedef struct {
-    const UINT8 *Data;      /* owned by the caller, never freed here */
+    CONST UINT8 *Data;      /* owned by the caller, never freed here */
     UINT64       SizeBytes;
     UINT64       SectorCount;
 } IsoMemDisk;
@@ -71,7 +71,7 @@ STATIC INT IsoFileRead(Disk *Self, UINT64 Lba, UINT32 Count, VOID *Buf) {
  * Disk->Write — ISO images are read-only
  * -------------------------------------------------------------------------- */
 
-STATIC INT IsoFileWrite(Disk *Self, UINT64 Lba, UINT32 Count, const VOID *Buf) {
+STATIC INT IsoFileWrite(Disk *Self, UINT64 Lba, UINT32 Count, CONST VOID *Buf) {
     (VOID)Self; (VOID)Lba; (VOID)Count; (VOID)Buf;
     return NOT_SUPPORTED;
 }
@@ -106,11 +106,11 @@ STATIC VOID IsoFileDestroy(Disk *D) {
  * Helpers
  * -------------------------------------------------------------------------- */
 
-STATIC VOID IsoFileBasename(const CHAR *Path, CHAR *Out, USIZE OutSz) {
+STATIC VOID IsoFileBasename(CONST CHAR *Path, CHAR *Out, USIZE OutSz) {
     if (!Path || !Out || OutSz == 0) return;
 
-    const CHAR *Base = Path;
-    const CHAR *P = Path;
+    CONST CHAR *Base = Path;
+    CONST CHAR *P = Path;
     while (*P) {
         if (*P == '/' || *P == '\\') Base = P + 1;
         P++;
@@ -119,7 +119,7 @@ STATIC VOID IsoFileBasename(const CHAR *Path, CHAR *Out, USIZE OutSz) {
     /* Strip a trailing ".iso" if present, so "x.iso" becomes "x". */
     USIZE Len = StrLen(Base);
     if (Len > 4) {
-        const CHAR *Ext = Base + Len - 4;
+        CONST CHAR *Ext = Base + Len - 4;
         if (StrCaseCmp(Ext, ".iso") == 0) Len -= 4;
     }
 
@@ -140,8 +140,8 @@ STATIC VOID IsoFileBasename(const CHAR *Path, CHAR *Out, USIZE OutSz) {
  * -------------------------------------------------------------------------- */
 
 INT IsoMountFromFile(VfsInode *BaseDir,
-                     const CHAR *FilePath,
-                     const CHAR *MountName) {
+                     CONST CHAR *FilePath,
+                     CONST CHAR *MountName) {
     if (!FilePath || !FilePath[0]) return INCORRECT_VALUE;
 
     if (!BaseDir) BaseDir = VfsCurrentDir;
@@ -261,7 +261,7 @@ STATIC INT IsoMemRead(Disk *Self, UINT64 Lba, UINT32 Count, VOID *Buf) {
     return SUCCESS;
 }
 
-STATIC INT IsoMemWrite(Disk *Self, UINT64 Lba, UINT32 Count, const VOID *Buf) {
+STATIC INT IsoMemWrite(Disk *Self, UINT64 Lba, UINT32 Count, CONST VOID *Buf) {
     (VOID)Self; (VOID)Lba; (VOID)Count; (VOID)Buf;
     return NOT_SUPPORTED;
 }
@@ -278,7 +278,7 @@ STATIC VOID IsoMemDestroy(Disk *D) {
     MemoryFree(D);
 }
 
-INT IsoMountFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name) {
+INT IsoMountFromMemory(CONST VOID *Data, UINT64 Size, CONST CHAR *Name) {
     if (!Data || Size < 16 * ISO_FILE_SECTOR_SIZE) return INCORRECT_VALUE;
     if (!Name || !Name[0]) return INCORRECT_VALUE;
 
@@ -304,7 +304,7 @@ INT IsoMountFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name) {
     IsoMemDisk *B = (IsoMemDisk *)MemoryAllocate(sizeof(IsoMemDisk));
     if (!B) return NO_MEMORY;
     MemSet(B, 0, sizeof(*B));
-    B->Data        = (const UINT8 *)Data;
+    B->Data        = (CONST UINT8 *)Data;
     B->SizeBytes   = Rounded;
     B->SectorCount = Rounded / ISO_FILE_SECTOR_SIZE;
 
@@ -345,7 +345,7 @@ INT IsoMountFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name) {
     return SUCCESS;
 }
 
-INT IsoRegisterFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name) {
+INT IsoRegisterFromMemory(CONST VOID *Data, UINT64 Size, CONST CHAR *Name) {
     if (!Data || Size < 16 * ISO_FILE_SECTOR_SIZE) return INCORRECT_VALUE;
     if (!Name || !Name[0]) return INCORRECT_VALUE;
 
@@ -366,7 +366,7 @@ INT IsoRegisterFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name) {
     IsoMemDisk *B = (IsoMemDisk *)MemoryAllocate(sizeof(IsoMemDisk));
     if (!B) return NO_MEMORY;
     MemSet(B, 0, sizeof(*B));
-    B->Data        = (const UINT8 *)Data;
+    B->Data        = (CONST UINT8 *)Data;
     B->SizeBytes   = Rounded;
     B->SectorCount = Rounded / ISO_FILE_SECTOR_SIZE;
 

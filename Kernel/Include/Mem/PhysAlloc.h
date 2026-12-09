@@ -20,6 +20,7 @@ typedef struct {
     UINT64 LegacyDmaVirt;    // HHDM virtual address
     UINT32 LegacyDmaPages;   // Total pages
     UINT32 LegacyDmaUsed;    // Used pages
+    UINT16 *RefCounts;
     SpinLock Lock;
 } PhysAlloc;
 
@@ -75,3 +76,10 @@ STATIC INLINE UINT32 PhysAllocGetFreePages(PhysAlloc *PhysAllocator) {
 STATIC INLINE UINT32 PhysAllocGetUsedPages(PhysAlloc *PhysAllocator) {
     return PhysAllocator ? PhysAllocator->UsedPages : 0;
 }
+
+/* Increment refcount of a page. Used by fork/COW. */
+VOID PhysAllocPageRef(PhysAlloc *P, VOID *Addr);
+
+/* Return current refcount (diagnostics). */
+UINT16 PhysAllocPageRefCount(PhysAlloc *P, VOID *Addr);
+VOID PhysAllocPageUnref(PhysAlloc *P, VOID *Addr);

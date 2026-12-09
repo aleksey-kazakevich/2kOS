@@ -29,7 +29,7 @@
  * kconsoleout holding GBasecon.Lock across a cell redraw.
  */
 
-extern volatile BOOL GConsoleSelectionNeedRedraw;
+extern VOLATILE BOOL GConsoleSelectionNeedRedraw;
 
 /* Lifecycle. Call once, after BaseconInit and after Ps2MouseInit. */
 INT  ConsoleSelectionInit(VOID);
@@ -73,12 +73,12 @@ VOID ConsoleSelectionScroll(INT RowDelta);
  * rectangle changes. kconsoleout polls TakeRedrawFlag() once per
  * 16 ms tick and, if it returns TRUE, calls BaseconRedrawFull().
  *
- * It is a single volatile BOOL with no lock: setting it twice is a
+ * It is a single VOLATILE BOOL with no lock: setting it twice is a
  * no-op, clearing it in kconsoleout races harmlessly with the setter
  * (worst case, one extra redraw).
  */
 BOOL ConsoleSelectionTakeRedrawFlag(VOID);
-extern volatile BOOL GConsoleSelectionNeedRedraw;
+extern VOLATILE BOOL GConsoleSelectionNeedRedraw;
 
 /* Diagnostics. */
 VOID ConsoleSelectionDump(VOID);

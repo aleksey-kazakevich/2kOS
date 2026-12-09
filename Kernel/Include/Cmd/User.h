@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdUserRegister(VOID);
-INT CmdUserHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdUserHandler(INT ArgC, CONST CHAR *ArgV[]);

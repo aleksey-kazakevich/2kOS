@@ -12,6 +12,7 @@
  * We take 0xF1.
  */
 #define SCHED_RESCHED_IPI_VECTOR   0xF1
+#define TLB_FLUSH_IPI_VECTOR       0xF2
 
 typedef struct PerCpu {
     UINT32 CpuIndex;         /* 0..N-1 */
@@ -19,6 +20,7 @@ typedef struct PerCpu {
     UINT32 AcpiUid;
     BOOL   IsBsp;
     BOOL   Online;
+    BOOL   X2ApicMode;
 
     /* GDT/TSS for this CPU */
     VOID  *Gdt;
@@ -33,7 +35,7 @@ typedef struct PerCpu {
     Task  *IdleTask;
 
     /* Compatibility: how many tasks are in the local runqueue */
-    volatile UINT32 RunQueueCount;
+    VOLATILE UINT32 RunQueueCount;
 
     /* The stack for interrupts of this CPU */
     VOID  *KernelStack;
@@ -56,8 +58,8 @@ typedef struct PerCpu {
     SpinLock RunQueueLock;      /* RunQueue, Load, and MinVruntime protection */
     UINT64  Load;               /* the sum of the task weights in RunQueue */
     UINT64  LastBalanceTick;    /* when was the last time a pull-balance */
-    volatile BOOL Idle;         /* TBut if the CPU is currently idle */
-    volatile BOOL NeedResched;  /* the "reschedule" flag */
+    VOLATILE BOOL Idle;         /* TBut if the CPU is currently idle */
+    VOLATILE BOOL NeedResched;  /* the "reschedule" flag */
 } ATTRIBUTE(aligned(64)) PerCpu;
 
 extern PerCpu GPerCpu[MAX_CPUS];
@@ -66,7 +68,7 @@ extern UINT32 GCpuCount;
 /* Get the current CPU (via %gs) */
 STATIC INLINE PerCpu *GetPerCpu(VOID) {
     PerCpu *P;
-    asm volatile("mov %%gs:0, %0" : "=r"(P));
+    asm VOLATILE("mov %%gs:0, %0" : "=r"(P));
     return P;
 }
 

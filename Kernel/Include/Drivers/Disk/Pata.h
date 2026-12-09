@@ -130,15 +130,15 @@ typedef struct {
     UINT64 TotalSectors;
     UINT16 SectorSize;
     INT SupportsLba48;
-    volatile UINT8 IrqPending;
-    volatile UINT8 IrqCount;
+    VOLATILE UINT8 IrqPending;
+    VOLATILE UINT8 IrqCount;
     UINT8 Irq;
     PciDevice* PciDev;
     UINT16 BusMasterBase;
 
     // NEW: Synchronization
     SpinLock DriveLock;
-    volatile BOOL DmaInProgress;
+    VOLATILE BOOL DmaInProgress;
 
     // NEW: Statistics
     UINT32 TotalReads;
@@ -182,14 +182,14 @@ struct PataRequest {
 INT PataInit(PataDrive *Drive, PataChannel Channel, UINT8 DriveNum);
 INT PataIdentify(PataDrive *Drive, UINT16 IdentBuffer[256]);
 INT PataReadSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, VOID *Buffer);
-INT PataWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, const VOID *Buffer);
+INT PataWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, CONST VOID *Buffer);
 INT PataFlushCache(PataDrive *Drive);
 
 /* Async API */
 INT PataReadSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count, 
                          VOID *Buffer, PataRequest *Req);
 INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
-                          const VOID *Buffer, PataRequest *Req);
+                          CONST VOID *Buffer, PataRequest *Req);
 INT PataWaitRequest(PataRequest *Req, UINT32 TimeoutMs);
 INT PataCancelRequest(PataRequest *Req);
 BOOL PataIsRequestComplete(PataRequest *Req);

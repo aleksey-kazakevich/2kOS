@@ -97,7 +97,7 @@ FramebufferPixelFormat FramebufferGetFormat(VOID);
 UINT32 ColorToPixel(FramebufferColor C);
 
 INT FramebufferFillRectRaw(INT32 X, INT32 Y, UINT32 W, UINT32 H, UINT32 Argb);
-INT FramebufferBlitRaw    (INT32 X, INT32 Y, UINT32 W, UINT32 H, const UINT32 *Src);
+INT FramebufferBlitRaw    (INT32 X, INT32 Y, UINT32 W, UINT32 H, CONST UINT32 *Src);
 INT FramebufferPutPixelRaw(INT32 X, INT32 Y, UINT32 Argb);
 INT FramebufferGetPixelRaw(INT32 X, INT32 Y, UINT32 *OutArgb);
 

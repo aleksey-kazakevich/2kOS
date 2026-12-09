@@ -30,7 +30,7 @@ typedef struct DnsUdpRoute {
  * ============================================================================
  */
 
-STATIC INT DnsEncodeName(const CHAR *Domain, UINT8 *Out, UINT32 OutMax) {
+STATIC INT DnsEncodeName(CONST CHAR *Domain, UINT8 *Out, UINT32 OutMax) {
     UINT32 I = 0, J = 0;
 
     while (Domain[I]) {
@@ -54,7 +54,7 @@ STATIC INT DnsEncodeName(const CHAR *Domain, UINT8 *Out, UINT32 OutMax) {
  * Decode a possibly compressed name. *Pos is advanced past the name in
  * the original packet, regardless of where the pointer takes us.
  */
-STATIC VOID DnsDecodeName(const UINT8 *Packet, UINT32 PacketLen,
+STATIC VOID DnsDecodeName(CONST UINT8 *Packet, UINT32 PacketLen,
                           UINT32 *Pos, CHAR *Out, UINT32 OutMax) {
     UINT32 I = 0;
     UINT32 P = *Pos;
@@ -97,7 +97,7 @@ STATIC VOID DnsDecodeName(const UINT8 *Packet, UINT32 PacketLen,
  * ============================================================================
  */
 
-STATIC INT DnsBuildQuery(UINT16 Id, const CHAR *Domain,
+STATIC INT DnsBuildQuery(UINT16 Id, CONST CHAR *Domain,
                          UINT8 *Buf, UINT32 BufMax, UINT32 *OutLen) {
     if (BufMax < sizeof(DnsHeader) + 5) return INCORRECT_VALUE;
 
@@ -127,7 +127,7 @@ STATIC INT DnsBuildQuery(UINT16 Id, const CHAR *Domain,
  * ============================================================================
  */
 
-STATIC INT DnsParseResponse(const UINT8 *Buf, UINT32 Len, UINT32 *OutIp) {
+STATIC INT DnsParseResponse(CONST UINT8 *Buf, UINT32 Len, UINT32 *OutIp) {
     if (Len < sizeof(DnsHeader) || !OutIp) return INCORRECT_VALUE;
 
     DnsHeader *Hdr = (DnsHeader*)Buf;
@@ -177,7 +177,7 @@ STATIC INT DnsParseResponse(const UINT8 *Buf, UINT32 Len, UINT32 *OutIp) {
  * ============================================================================
  */
 
-STATIC VOID DnsCacheInsert(const CHAR *Domain, UINT32 Ip) {
+STATIC VOID DnsCacheInsert(CONST CHAR *Domain, UINT32 Ip) {
     UINTPTR F = SpinLockAcquireIrq(&GDnsLock);
 
     DnsCacheEntry *E = GCache;
@@ -202,7 +202,7 @@ STATIC VOID DnsCacheInsert(const CHAR *Domain, UINT32 Ip) {
     SpinLockReleaseIrq(&GDnsLock, F);
 }
 
-STATIC UINT32 DnsCacheLookup(const CHAR *Domain) {
+STATIC UINT32 DnsCacheLookup(CONST CHAR *Domain) {
     UINT64 Now = TimerTicks();
     UINTPTR F = SpinLockAcquireIrq(&GDnsLock);
 
@@ -255,7 +255,7 @@ STATIC UINT16 DnsAllocSrcPort(VOID) {
 STATIC VOID DnsUdpRxOnPort(NetworkBuf *Buf, UINT32 SrcAddr, UINT32 DstAddr,
                            UINT16 SrcPort, UINT16 DstPort);
 
-STATIC INT DnsSendQuery(UINT16 Id, const CHAR *Domain) {
+STATIC INT DnsSendQuery(UINT16 Id, CONST CHAR *Domain) {
     UINT8 Packet[DNS_MAX_PACKET];
     UINT32 Len = 0;
     INT Rc = DnsBuildQuery(Id, Domain, Packet, sizeof(Packet), &Len);
@@ -335,7 +335,7 @@ STATIC VOID DnsUdpRx(NetworkBuf *Buf, UINT32 SrcAddr, UINT32 DstAddr,
  * ============================================================================
  */
 
-INT DnsResolve(const CHAR *Domain, UINT32 *OutIp) {
+INT DnsResolve(CONST CHAR *Domain, UINT32 *OutIp) {
     if (!Domain || !OutIp) return NO_OBJECT;
 
     UINT32 Ip = DnsCacheLookup(Domain);
@@ -400,7 +400,7 @@ INT DnsResolve(const CHAR *Domain, UINT32 *OutIp) {
     return TIMEOUT;
 }
 
-INT DnsResolveAsync(const CHAR *Domain,
+INT DnsResolveAsync(CONST CHAR *Domain,
                     VOID (*Callback)(UINT32 Ip, VOID *Arg),
                     VOID *Arg) {
     if (!Domain || !Callback) return NO_OBJECT;
@@ -504,7 +504,7 @@ VOID DnsSetNameserver(UINT32 Ns) {
     StdOutPrintf("dns: nameserver %s\n", Str);
 }
 
-const CHAR *DnsRCodeString(UINT16 RCode) {
+CONST CHAR *DnsRCodeString(UINT16 RCode) {
     switch (RCode) {
     case DNS_RCODE_NOERROR:  return "No error";
     case DNS_RCODE_FORMERR:  return "Format error";

@@ -22,20 +22,28 @@
 #define IA32_GS_BASE_MSR   0xC0000101
 #define AP_STACK_SIZE      (16 * 1024)
 
-STATIC volatile UINT32 GApStarted = 0;
-STATIC volatile BOOL   GSmpReady   = FALSE;
-volatile UINT32 GCpuStopRequested = 0;
-volatile UINT32 GCpuHaltedCount   = 0;
-volatile UINT32 GCpuTotalCount    = 1;
+STATIC VOLATILE UINT32 GApStarted = 0;
+STATIC VOLATILE BOOL   GSmpReady   = FALSE;
+VOLATILE UINT32 GCpuStopRequested = 0;
+VOLATILE UINT32 GCpuHaltedCount   = 0;
+VOLATILE UINT32 GCpuTotalCount    = 1;
+
+typedef struct {
+    UINT64             VirtAddr;     // 0 = flush all
+    VOLATILE UINT32    PendingCount; // CPUs
+    SpinLock           Lock;
+} TlbFlushState;
+
+STATIC TlbFlushState GTlbFlush = {0};
 
 extern struct IdtPtr Idtp;
 EXTERN(Timer, GTimer);
 
 VOID NmiStopHandler(VOID) {
     __sync_fetch_and_add(&GCpuHaltedCount, 1);
-    asm volatile ("cli" ::: "memory");
+    asm VOLATILE ("cli" ::: "memory");
     for (;;) {
-        asm volatile ("hlt" ::: "memory");
+        asm VOLATILE ("hlt" ::: "memory");
     }
 }
 
@@ -66,7 +74,7 @@ STATIC VOID SmpSendNmiToAllButSelf(VOID) {
 VOID StopOtherCpus(VOID) {
     if (__sync_lock_test_and_set(&GCpuStopRequested, 1)) return;
 
-    asm volatile ("cli" ::: "memory");
+    asm VOLATILE ("cli" ::: "memory");
 
     SmpSendNmiToAllButSelf();
 
@@ -81,7 +89,7 @@ VOID StopOtherCpus(VOID) {
 VOID StopCpus(VOID) {
     StopOtherCpus();
     __sync_fetch_and_add(&GCpuHaltedCount, 1);
-    for (;;) asm volatile ("hlt" ::: "memory");
+    for (;;) asm VOLATILE ("hlt" ::: "memory");
 }
 
 /* ============================================================================
@@ -98,7 +106,7 @@ VOID SchedReschedIpiHandler(VOID) {
 }
 
 VOID ApEntry(struct limine_mp_info *Info) {
-    asm volatile("mov %0, %%cr3" : : "r"(VirtToPhys((UINT64)PagingGetKernelRoot())) : "memory");
+    asm VOLATILE("mov %0, %%cr3" : : "r"(VirtToPhys((UINT64)PagingGetKernelRoot())) : "memory");
 
     UINT64 Cr0 = ReadCr0();
     Cr0 &= ~(1ULL << 2); Cr0 |= (1ULL << 1); Cr0 &= ~(1ULL << 3);
@@ -106,11 +114,16 @@ VOID ApEntry(struct limine_mp_info *Info) {
     UINT64 Cr4 = ReadCr4();
     Cr4 |= (1ULL << 9) | (1ULL << 10);
     WriteCr4(Cr4);
-    asm volatile ("fninit");
+    asm VOLATILE ("fninit");
 
     PerCpu *Self = PerCpuGetByLapicId(Info->lapic_id);
     if (!Self) {
         for (;;) Halt();
+    }
+
+    if (ApicIsX2ApicMode()) {
+        ApicEnableX2ApicLocal();
+        Self->X2ApicMode = TRUE;
     }
 
     /* 1. GDT/GS. */
@@ -161,6 +174,7 @@ INT SmpInit(VOID) {
         GPerCpu[0].LapicId  = ApicGetId();
         GPerCpu[0].IsBsp    = TRUE;
         GPerCpu[0].Online   = TRUE;
+	GPerCpu[0].X2ApicMode = ApicIsX2ApicMode();
         SpinLockInit(&GPerCpu[0].Lock);
         GCpuCount = 1;
 
@@ -213,6 +227,7 @@ INT SmpInit(VOID) {
     if (!Bsp) { Bsp = &GPerCpu[0]; Bsp->IsBsp = TRUE; }
 
     Bsp->Online = TRUE;
+    Bsp->X2ApicMode = ApicIsX2ApicMode();
     WriteMSR(IA32_GS_BASE_MSR, (UINT64)(UINTPTR)Bsp);
     TssInitPerCpu(Bsp); 
 
@@ -257,6 +272,8 @@ INT SmpInit(VOID) {
     GCpuTotalCount = GCpuCount;
     GCpuHaltedCount = 0;
     GCpuStopRequested = 0;
+    
+    SmpTlbFlushInit();
 
     StdOutPrintf("smp: %u/%u cpu(s) online\n",
                   GApStarted + 1, GCpuCount);
@@ -301,4 +318,141 @@ INT SmpGetCpuInfo(UINT32 Index, SmpCpuInfo *Out) {
 
 UINT32 SmpGetCpuCount(VOID) {
     return PerCpuGetCount();
+}
+
+STATIC VOID TlbFlushIpiHandler(VOID) {
+    TlbFlushState *St = &GTlbFlush;
+
+    if (St->VirtAddr == 0) {
+        __asm__ volatile (
+            "mov %%cr3, %%rax\n\t"
+            "mov %%rax, %%cr3\n\t"
+            : /* no outputs */
+            : /* no inputs */
+            : "rax", "memory"
+        );
+    } else {
+        InvalidateTLBPage(St->VirtAddr);
+    }
+
+    HalIrqEoi();
+
+    __sync_fetch_and_sub(&St->PendingCount, 1);
+}
+
+VOID SmpTlbFlushInit(VOID) {
+    SpinLockInit(&GTlbFlush.Lock);
+    GTlbFlush.VirtAddr    = 0;
+    GTlbFlush.PendingCount = 0;
+
+    HalIrqInstallHandler(TLB_FLUSH_IPI_VECTOR,
+                         (VOID (*)())TlbFlushIpiHandler, 0);
+}
+
+STATIC VOID TlbSendIpiToOthers(VOID) {
+    UINT32 SelfLapic = HalIrqGetLocalApicId();
+
+    if (ApicIsX2ApicMode()) {
+        for (UINT32 I = 0; I < GCpuCount; I++) {
+            PerCpu *P = &GPerCpu[I];
+            if (!P->Online || P->LapicId == SelfLapic) continue;
+
+            UINT64 Icr = ((UINT64)P->LapicId << 32) |
+                         ((UINT64)TLB_FLUSH_IPI_VECTOR) |
+                         (1ULL << 14);
+            WriteMSR(X2APIC_MSR_ICR, Icr);
+
+            for (UINT64 K = 0; K < 1000000ULL; K++) {
+                if (!(ReadMSR(X2APIC_MSR_ICR) & ICR_DELIVERY_PENDING)) break;
+                CpuPause();
+            }
+        }
+    } else {
+        for (UINT32 I = 0; I < GCpuCount; I++) {
+            PerCpu *P = &GPerCpu[I];
+            if (!P->Online || P->LapicId == SelfLapic) continue;
+
+            HalIrqWriteLocal(LAPIC_ICR_HIGH, (UINT32)(P->LapicId << 24));
+            HalIrqWriteLocal(LAPIC_ICR_LOW,
+                             ((UINT32)TLB_FLUSH_IPI_VECTOR) |
+                             (1 << 14));   // FIXED
+
+            for (UINT32 K = 0; K < 1000000; K++) {
+                UINT32 V = HalIrqReadLocal(LAPIC_ICR_LOW);
+                if (!(V & ICR_DELIVERY_PENDING)) break;
+                CpuPause();
+            }
+        }
+    }
+}
+
+VOID SmpFlushTLBPage(UINT64 VirtAddr) {
+    TlbFlushState *St = &GTlbFlush;
+    UINTPTR F = SpinLockAcquireIrq(&St->Lock);
+
+    St->VirtAddr     = VirtAddr;
+    St->PendingCount = 0;
+
+    UINT32 SelfLapic = HalIrqGetLocalApicId();
+    for (UINT32 I = 0; I < GCpuCount; I++) {
+        PerCpu *P = &GPerCpu[I];
+        if (P->Online && P->LapicId != SelfLapic) {
+            __sync_fetch_and_add(&St->PendingCount, 1);
+        }
+    }
+
+    InvalidateTLBPage(VirtAddr);
+    
+    if (St->PendingCount > 0) {
+        TlbSendIpiToOthers();
+
+        UINT64 Start = ReadTimeStampCounter();
+        UINT64 Timeout = 50000000ULL;
+        while (__atomic_load_n(&St->PendingCount, __ATOMIC_ACQUIRE) > 0) {
+            if (ReadTimeStampCounter() - Start > Timeout) {
+                break;
+            }
+            CpuPause();
+        }
+    }
+
+    St->VirtAddr = 0;
+    SpinLockReleaseIrq(&St->Lock, F);
+}
+
+VOID SmpFlushTLBAll(VOID) {
+    TlbFlushState *St = &GTlbFlush;
+    UINTPTR F = SpinLockAcquireIrq(&St->Lock);
+
+    St->VirtAddr     = 0;
+    St->PendingCount = 0;
+
+    UINT32 SelfLapic = HalIrqGetLocalApicId();
+    for (UINT32 I = 0; I < GCpuCount; I++) {
+        PerCpu *P = &GPerCpu[I];
+        if (P->Online && P->LapicId != SelfLapic) {
+            __sync_fetch_and_add(&St->PendingCount, 1);
+        }
+    }
+
+    __asm__ volatile (
+        "mov %%cr3, %%rax\n\t"
+        "mov %%rax, %%cr3\n\t"
+        : /* no outputs */
+        : /* no inputs */
+        : "rax", "memory"
+    );
+
+    if (St->PendingCount > 0) {
+        TlbSendIpiToOthers();
+
+        UINT64 Start = ReadTimeStampCounter();
+        UINT64 Timeout = 50000000ULL;
+        while (__atomic_load_n(&St->PendingCount, __ATOMIC_ACQUIRE) > 0) {
+            if (ReadTimeStampCounter() - Start > Timeout) break;
+            CpuPause();
+        }
+    }
+
+    SpinLockReleaseIrq(&St->Lock, F);
 }

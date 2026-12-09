@@ -3,7 +3,7 @@
 #include <Types.h>
 #include <Fatal.h>
 
-EXTERN(volatile UINT32, GCpuStopRequested);
+EXTERN(VOLATILE UINT32, GCpuStopRequested);
 EXTERN(VOID, NmiStopHandler(VOID));
 
 VOID NmiHandler(InterruptFrame *Frame) {

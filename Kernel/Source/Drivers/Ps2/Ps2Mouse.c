@@ -52,11 +52,11 @@ STATIC Ps2MouseSubscriber GSubscribers[PS2_MOUSE_MAX_SUBSCRIBERS] = {0};
 
 STATIC struct {
     MouseEvent Events[PS2_MOUSE_QUEUE_SIZE];
-    volatile UINT32 Head;
-    volatile UINT32 Tail;
+    VOLATILE UINT32 Head;
+    VOLATILE UINT32 Tail;
 } GMouseQueue = {0};
 
-STATIC BOOL MouseQueuePush(const MouseEvent *Event) {
+STATIC BOOL MouseQueuePush(CONST MouseEvent *Event) {
     UINT32 Next = (GMouseQueue.Head + 1) % PS2_MOUSE_QUEUE_SIZE;
     if (Next == GMouseQueue.Tail) {
         GMouse.ErrorCount++;
@@ -727,7 +727,7 @@ INT Ps2MouseDispatchEvents(VOID) {
     return Count;
 }
 
-STATIC const CHAR *Ps2MouseTypeToString(UINT8 Type) {
+STATIC CONST CHAR *Ps2MouseTypeToString(UINT8 Type) {
     switch (Type) {
         case PS2_MOUSE_STANDARD:     return "standard";
         case PS2_MOUSE_INTELLIMOUSE: return "intellimouse";

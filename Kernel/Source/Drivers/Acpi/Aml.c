@@ -164,7 +164,7 @@ struct AmlName {
     CHAR Segment[5];
     UINT32 Parent;
     AmlEntryKind Kind;
-    const UINT8 *Code;
+    CONST UINT8 *Code;
     UINT32 CodeLen;
     AmlValue Value;
     BOOL ValueCached;
@@ -210,13 +210,13 @@ STATIC UINT32 GMethodDepth = 0;
 
 typedef struct AmlFrame AmlFrame;
 
-STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
-                                  const UINT8 *End, UINT32 Depth);
-STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
+STATIC VOID ParseTermListInternal(UINT32 Parent, CONST UINT8 *Ptr,
+                                  CONST UINT8 *End, UINT32 Depth);
+STATIC BOOL ExecTermList(UINT32 Scope, CONST UINT8 **Ptr, CONST UINT8 *End,
                          AmlFrame *Frame, AmlValue *Out);
 STATIC BOOL CallMethod(AmlName *Method, AmlValue *Args, INT ArgCount,
                        AmlValue *Out);
-STATIC const UINT8 *SkipTermArg(const UINT8 *P, const UINT8 *End);
+STATIC CONST UINT8 *SkipTermArg(CONST UINT8 *P, CONST UINT8 *End);
 
 typedef struct AmlFrame {
     AmlValue Locals[AML_MAX_LOCALS];
@@ -231,7 +231,7 @@ typedef struct AmlFrame {
 // Helpers
 // ============================================================================
 
-STATIC VOID CopyNameSeg4(const UINT8 *Src, CHAR *Dst) {
+STATIC VOID CopyNameSeg4(CONST UINT8 *Src, CHAR *Dst) {
     Dst[0] = (CHAR)Src[0];
     Dst[1] = (CHAR)Src[1];
     Dst[2] = (CHAR)Src[2];
@@ -243,7 +243,7 @@ STATIC VOID CopyNameSeg4(const UINT8 *Src, CHAR *Dst) {
     }
 }
 
-STATIC BOOL NameSegEq(const CHAR *A, const CHAR *B) {
+STATIC BOOL NameSegEq(CONST CHAR *A, CONST CHAR *B) {
     for (INT I = 0; I < 4; I++) {
         CHAR Ca = A[I] ? A[I] : '_';
         CHAR Cb = B[I] ? B[I] : '_';
@@ -252,8 +252,8 @@ STATIC BOOL NameSegEq(const CHAR *A, const CHAR *B) {
     return TRUE;
 }
 
-STATIC UINT32 ReadPkgLength(const UINT8 **Ptr, const UINT8 *End) {
-    const UINT8 *P = *Ptr;
+STATIC UINT32 ReadPkgLength(CONST UINT8 **Ptr, CONST UINT8 *End) {
+    CONST UINT8 *P = *Ptr;
     if (P >= End) { *Ptr = End; return 0; }
     UINT8 Lead = *P++;
     UINT32 Follow = (Lead >> 6) & 0x03;
@@ -271,10 +271,10 @@ STATIC UINT32 ReadPkgLength(const UINT8 **Ptr, const UINT8 *End) {
     return Length;
 }
 
-STATIC INT ReadNameString(const UINT8 **Ptr, const UINT8 *End,
+STATIC INT ReadNameString(CONST UINT8 **Ptr, CONST UINT8 *End,
                           CHAR Segments[][5], INT MaxSegs,
                           BOOL *IsRoot) {
-    const UINT8 *P = *Ptr;
+    CONST UINT8 *P = *Ptr;
     INT Count = 0;
     *IsRoot = FALSE;
 
@@ -327,8 +327,8 @@ STATIC INT ReadNameString(const UINT8 **Ptr, const UINT8 *End,
 // Namespace construction
 // ============================================================================
 
-STATIC UINT32 NsAdd(UINT32 Parent, const CHAR *Segment, AmlEntryKind Kind,
-                    const UINT8 *Code, UINT32 CodeLen) {
+STATIC UINT32 NsAdd(UINT32 Parent, CONST CHAR *Segment, AmlEntryKind Kind,
+                    CONST UINT8 *Code, UINT32 CodeLen) {
     // Reuse existing entry in the same parent (e.g., Scope and Device share name).
     for (UINT32 I = 0; I < GAml.Count; I++) {
         if (GAml.Entries[I].Parent == Parent &&
@@ -366,7 +366,7 @@ STATIC UINT32 NsAdd(UINT32 Parent, const CHAR *Segment, AmlEntryKind Kind,
     return Idx;
 }
 
-STATIC UINT32 NsFindChild(UINT32 Parent, const CHAR *Segment) {
+STATIC UINT32 NsFindChild(UINT32 Parent, CONST CHAR *Segment) {
     for (UINT32 I = 0; I < GAml.Count; I++) {
         if (GAml.Entries[I].Parent == Parent &&
             NameSegEq(GAml.Entries[I].Segment, Segment)) {
@@ -408,7 +408,7 @@ STATIC UINT64 OpRegionRead(AmlOpRegion *Or, UINT64 ByteOffset, UINT32 Bytes) {
         case 0: {   // SystemMemory — MMIO
             UINT64 Virt = PhysToVirt(Phys);
             if (!Virt) return 0;
-            volatile UINT8 *P = (volatile UINT8 *)Virt;
+            VOLATILE UINT8 *P = (VOLATILE UINT8 *)Virt;
             UINT64 Val = 0;
             for (UINT32 I = 0; I < Bytes; I++) {
                 Val |= ((UINT64)P[I]) << (8 * I);
@@ -454,7 +454,7 @@ STATIC VOID OpRegionWrite(AmlOpRegion *Or, UINT64 ByteOffset, UINT32 Bytes, UINT
         case 0: {
             UINT64 Virt = PhysToVirt(Phys);
             if (!Virt) return;
-            volatile UINT8 *P = (volatile UINT8 *)Virt;
+            VOLATILE UINT8 *P = (VOLATILE UINT8 *)Virt;
             for (UINT32 I = 0; I < Bytes; I++) {
                 P[I] = (UINT8)(Val >> (8 * I));
             }
@@ -540,8 +540,8 @@ STATIC BOOL FieldWrite(AmlField *F, UINT64 Val) {
 
 STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
                            UINT32 Flags,
-                           const UINT8 **PtrRef, const UINT8 *End) {
-    const UINT8 *Ptr = *PtrRef;
+                           CONST UINT8 **PtrRef, CONST UINT8 *End) {
+    CONST UINT8 *Ptr = *PtrRef;
     UINT8 AccessType = Flags & 0x0F;
     UINT8 LockRule   = (Flags >> 4) & 0x01;
     UINT8 UpdateRule = (Flags >> 5) & 0x03;
@@ -552,7 +552,7 @@ STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
 
         if (B == 0x00) {
             Ptr++;
-            const UINT8 *P2 = Ptr;
+            CONST UINT8 *P2 = Ptr;
             UINT32 Bits = ReadPkgLength(&P2, End);
             Ptr = P2;
             BitOffset += Bits;
@@ -571,7 +571,7 @@ STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
                 CHAR SkipSeg[8][5]; BOOL SkipRoot = FALSE;
                 ReadNameString(&Ptr, End, SkipSeg, 8, &SkipRoot);
             } else {
-                const UINT8 *P2 = Ptr;
+                CONST UINT8 *P2 = Ptr;
                 (VOID)P2;
                 UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                 Ptr += PkgLen;
@@ -595,7 +595,7 @@ STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
         CopyNameSeg4(Ptr, FieldName);
         Ptr += 4;
 
-        const UINT8 *P2 = Ptr;
+        CONST UINT8 *P2 = Ptr;
         UINT32 Bits = ReadPkgLength(&P2, End);
         Ptr = P2;
 
@@ -610,7 +610,7 @@ STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
         F->UpdateRule = UpdateRule;
 
         NsAdd(Parent, FieldName, AML_ENTRY_FIELD,
-              (const UINT8 *)F, sizeof(AmlField));
+              (CONST UINT8 *)F, sizeof(AmlField));
 
         BitOffset += Bits;
     }
@@ -618,12 +618,12 @@ STATIC VOID ParseFieldList(UINT32 Parent, UINT32 RegionIdx,
     *PtrRef = Ptr;
 }
 
-STATIC VOID ParseTermList(UINT32 Parent, const UINT8 *Ptr, const UINT8 *End) {
+STATIC VOID ParseTermList(UINT32 Parent, CONST UINT8 *Ptr, CONST UINT8 *End) {
     ParseTermListInternal(Parent, Ptr, End, 0);
 }
 
-STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
-                                  const UINT8 *End, UINT32 Depth) {
+STATIC VOID ParseTermListInternal(UINT32 Parent, CONST UINT8 *Ptr,
+                                  CONST UINT8 *End, UINT32 Depth) {
     if (Depth > AML_MAX_PARSE_DEPTH) {
         StdWarnPrintf("aml: parse depth exceeded at %p\n", Ptr);
         return;
@@ -636,7 +636,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
             case AML_SCOPE_OP: {
                 UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                 if (PkgLen == 0) return;
-                const UINT8 *ScopeEnd = Ptr + PkgLen;
+                CONST UINT8 *ScopeEnd = Ptr + PkgLen;
                 if (ScopeEnd > End) ScopeEnd = End;
 
                 CHAR Segs[8][5];
@@ -677,7 +677,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
 
                     UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                     if (PkgLen == 0) return;
-                    const UINT8 *SubEnd = Ptr + PkgLen;
+                    CONST UINT8 *SubEnd = Ptr + PkgLen;
                     if (SubEnd > End) SubEnd = End;
 
                     CHAR Segs[8][5];
@@ -710,7 +710,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
                 else if (Ext == AML_EXT_OPREGION_OP) {
                     UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                     if (PkgLen == 0) return;
-                    const UINT8 *OrEnd = Ptr + PkgLen;
+                    CONST UINT8 *OrEnd = Ptr + PkgLen;
                     if (OrEnd > End) OrEnd = End;
 
                     CHAR Segs[8][5];
@@ -790,7 +790,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
                             Cur = Next;
                         }
                         NsAdd(Cur, Segs[N - 1], AML_ENTRY_OPREGION,
-                              (const UINT8 *)Or, sizeof(AmlOpRegion));
+                              (CONST UINT8 *)Or, sizeof(AmlOpRegion));
                         GAml.OpRegionCount++;
                     }
                     Ptr = OrEnd;
@@ -798,7 +798,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
                 else if (Ext == AML_EXT_FIELD_OP) {
                     UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                     if (PkgLen == 0) return;
-                    const UINT8 *FldEnd = Ptr + PkgLen;
+                    CONST UINT8 *FldEnd = Ptr + PkgLen;
                     if (FldEnd > End) FldEnd = End;
 
                     CHAR Segs[8][5];
@@ -871,7 +871,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
                     Cur = Next;
                 }
 
-                const UINT8 *ValueStart = Ptr;
+                CONST UINT8 *ValueStart = Ptr;
 
                 UINT32 EstLen = 0;
                 if (Ptr < End) {
@@ -887,12 +887,12 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
                     } else if (V == AML_QWORD_PREFIX) {
                         EstLen = 9;
                     } else if (V == AML_STRING_PREFIX) {
-                        const UINT8 *S = Ptr + 1;
+                        CONST UINT8 *S = Ptr + 1;
                         while (S < End && *S) S++;
                         EstLen = (UINT32)(S - Ptr) + 1;
                     } else if (V == AML_PACKAGE_OP || V == AML_VAR_PACKAGE_OP ||
                                V == AML_BUFFER_OP) {
-                        const UINT8 *P2 = Ptr + 1;
+                        CONST UINT8 *P2 = Ptr + 1;
                         UINT32 PkgLen = ReadPkgLength(&P2, End);
                         EstLen = (UINT32)(P2 - Ptr) + PkgLen;
                     } else {
@@ -910,8 +910,8 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
             case AML_METHOD_OP: {
                 UINT32 PkgLen = ReadPkgLength(&Ptr, End);
                 if (PkgLen == 0) return;
-                const UINT8 *MethStart = Ptr;
-                const UINT8 *MethEnd = MethStart + PkgLen;
+                CONST UINT8 *MethStart = Ptr;
+                CONST UINT8 *MethEnd = MethStart + PkgLen;
                 if (MethEnd > End) MethEnd = End;
 
                 CHAR Segs[8][5];
@@ -932,7 +932,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
 
                 if (Ptr < MethEnd) Ptr++; // Flags
 
-                const UINT8 *Body = Ptr;
+                CONST UINT8 *Body = Ptr;
                 UINT32 BodyLen = (UINT32)(MethEnd - Body);
 
                 NsAdd(Cur, Segs[N - 1], AML_ENTRY_METHOD, Body, BodyLen);
@@ -966,7 +966,7 @@ STATIC VOID ParseTermListInternal(UINT32 Parent, const UINT8 *Ptr,
 // Skip helpers
 // ============================================================================
 
-STATIC const UINT8 *SkipDataObject(const UINT8 *P, const UINT8 *End) {
+STATIC CONST UINT8 *SkipDataObject(CONST UINT8 *P, CONST UINT8 *End) {
     if (P >= End) return NULLPTR;
     UINT8 V = *P;
     switch (V) {
@@ -979,7 +979,7 @@ STATIC const UINT8 *SkipDataObject(const UINT8 *P, const UINT8 *End) {
         case AML_DWORD_PREFIX: return (P + 5 <= End) ? P + 5 : NULLPTR;
         case AML_QWORD_PREFIX: return (P + 9 <= End) ? P + 9 : NULLPTR;
         case AML_STRING_PREFIX: {
-            const UINT8 *S = P + 1;
+            CONST UINT8 *S = P + 1;
             while (S < End && *S) S++;
             if (S >= End) return NULLPTR;
             return S + 1;
@@ -987,9 +987,9 @@ STATIC const UINT8 *SkipDataObject(const UINT8 *P, const UINT8 *End) {
         case AML_BUFFER_OP:
         case AML_PACKAGE_OP:
         case AML_VAR_PACKAGE_OP: {
-            const UINT8 *P2 = P + 1;
+            CONST UINT8 *P2 = P + 1;
             UINT32 PkgLen = ReadPkgLength(&P2, End);
-            const UINT8 *PkgEnd = P2 + PkgLen;
+            CONST UINT8 *PkgEnd = P2 + PkgLen;
             if (PkgEnd > End) return NULLPTR;
             return PkgEnd;
         }
@@ -998,7 +998,7 @@ STATIC const UINT8 *SkipDataObject(const UINT8 *P, const UINT8 *End) {
     }
 }
 
-STATIC const UINT8 *SkipTermArg(const UINT8 *P, const UINT8 *End) {
+STATIC CONST UINT8 *SkipTermArg(CONST UINT8 *P, CONST UINT8 *End) {
     if (P >= End) return NULLPTR;
     UINT8 Op = *P;
     if (Op == AML_ZERO_OP || Op == AML_ONE_OP || Op == AML_ONES_OP ||
@@ -1012,7 +1012,7 @@ STATIC const UINT8 *SkipTermArg(const UINT8 *P, const UINT8 *End) {
         (Op >= 'A' && Op <= 'Z') || Op == 0x2E || Op == 0x2F) {
         CHAR Segs[8][5];
         BOOL IsRoot = FALSE;
-        const UINT8 *P2 = P;
+        CONST UINT8 *P2 = P;
         INT N = ReadNameString(&P2, End, Segs, 8, &IsRoot);
         if (N <= 0) return NULLPTR;
         return P2;
@@ -1021,17 +1021,17 @@ STATIC const UINT8 *SkipTermArg(const UINT8 *P, const UINT8 *End) {
     if (Op >= AML_ARG0_OP && Op <= AML_ARG6_OP) return P + 1;
     if (Op == AML_EXT_OP_PREFIX) {
         if (P + 2 > End) return NULLPTR;
-        const UINT8 *P2 = P + 2;
+        CONST UINT8 *P2 = P + 2;
         UINT32 PkgLen = ReadPkgLength(&P2, End);
-        const UINT8 *PkgEnd = P2 + PkgLen;
+        CONST UINT8 *PkgEnd = P2 + PkgLen;
         if (PkgEnd > End) return NULLPTR;
         return PkgEnd;
     }
     // Fallback: package-like with PkgLength
-    const UINT8 *P2 = P + 1;
+    CONST UINT8 *P2 = P + 1;
     UINT32 PkgLen = ReadPkgLength(&P2, End);
     if (PkgLen == 0) return P + 1;
-    const UINT8 *PkgEnd = P2 + PkgLen;
+    CONST UINT8 *PkgEnd = P2 + PkgLen;
     if (PkgEnd > End) return NULLPTR;
     return PkgEnd;
 }
@@ -1040,10 +1040,10 @@ STATIC const UINT8 *SkipTermArg(const UINT8 *P, const UINT8 *End) {
 // Builtin virtual methods
 // ============================================================================
 
-STATIC BOOL AmlBuiltinCall(const CHAR *Name, AmlValue *Args, INT ArgCount,
+STATIC BOOL AmlBuiltinCall(CONST CHAR *Name, AmlValue *Args, INT ArgCount,
                            AmlValue *Out) {
     if (StrCaseCmp(Name, "_OSI") == 0) {
-        STATIC const CHAR *Known[] = {
+        STATIC CONST CHAR *Known[] = {
             "Windows 2000", "Windows 2001", "Windows 2001 SP1",
             "Windows 2001 SP2", "Windows 2001.1", "Windows 2006",
             "Windows 2006 SP1", "Windows 2006.1", "Windows 2009",
@@ -1056,7 +1056,7 @@ STATIC BOOL AmlBuiltinCall(const CHAR *Name, AmlValue *Args, INT ArgCount,
         Out->Kind = AMLV_INTEGER;
         Out->Integer = 0;
         if (ArgCount >= 1 && Args[0].Kind == AMLV_STRING && Args[0].Data) {
-            const CHAR *Os = (const CHAR *)Args[0].Data;
+            CONST CHAR *Os = (CONST CHAR *)Args[0].Data;
             for (INT I = 0; Known[I]; I++) {
                 if (StrCaseCmp(Os, Known[I]) == 0) { Out->Integer = 1; break; }
             }
@@ -1064,9 +1064,9 @@ STATIC BOOL AmlBuiltinCall(const CHAR *Name, AmlValue *Args, INT ArgCount,
         return TRUE;
     }
     if (StrCaseCmp(Name, "_OS") == 0) {
-        STATIC const CHAR OsName[] = "Linux";
+        STATIC CONST CHAR OsName[] = "Linux";
         Out->Kind = AMLV_STRING;
-        Out->Data = (const UINT8 *)OsName;
+        Out->Data = (CONST UINT8 *)OsName;
         Out->DataLen = sizeof(OsName) - 1;
         Out->NumElements = 0;
         Out->Integer = (UINT64)(UINTPTR)OsName;
@@ -1094,8 +1094,8 @@ STATIC AmlValue EvalNameRef(UINT32 Scope, CHAR Segs[][5], INT Count, BOOL IsRoot
     if (E->Kind == AML_ENTRY_NAME) {
         if (E->ValueCached) return E->Value;
 
-        const UINT8 *P = E->Code;
-        const UINT8 *E2 = P + E->CodeLen;
+        CONST UINT8 *P = E->Code;
+        CONST UINT8 *E2 = P + E->CodeLen;
         AmlFrame Sub = {0};
         AmlValue Out = AMLV_MAKE(AMLV_INTEGER);
         if (ExecTermList(Idx, &P, E2, &Sub, &Out)) {
@@ -1145,8 +1145,8 @@ STATIC BOOL CallMethod(AmlName *Method, AmlValue *Args, INT ArgCount,
         Frame.Locals[I].Kind = AMLV_UNINITIALIZED;
     }
 
-    const UINT8 *P = Method->Code;
-    const UINT8 *E = P + Method->CodeLen;
+    CONST UINT8 *P = Method->Code;
+    CONST UINT8 *E = P + Method->CodeLen;
     AmlValue V = AMLV_MAKE(AMLV_INTEGER);
 
     // Do NOT reset GInstructionCounter here — it's the budget for the whole
@@ -1163,7 +1163,7 @@ STATIC BOOL CallMethod(AmlName *Method, AmlValue *Args, INT ArgCount,
     return TRUE;
 }
 
-STATIC const UINT8 *WriteTarget(UINT32 Scope, const UINT8 *P, const UINT8 *End,
+STATIC CONST UINT8 *WriteTarget(UINT32 Scope, CONST UINT8 *P, CONST UINT8 *End,
                                 AmlFrame *Frame, AmlValue Val) {
     if (P >= End) return P;
     UINT8 D = *P;
@@ -1177,7 +1177,7 @@ STATIC const UINT8 *WriteTarget(UINT32 Scope, const UINT8 *P, const UINT8 *End,
     }
     if (D == 0x00) return P + 1;   // NullName is a no-op destination
 
-    const UINT8 *P3 = P;
+    CONST UINT8 *P3 = P;
     CHAR Segs[8][5];
     BOOL IsRoot = FALSE;
     INT N = ReadNameString(&P3, End, Segs, 8, &IsRoot);
@@ -1208,7 +1208,7 @@ STATIC const UINT8 *WriteTarget(UINT32 Scope, const UINT8 *P, const UINT8 *End,
 // Interpreter — term evaluation
 // ============================================================================
 
-STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
+STATIC BOOL ExecTermList(UINT32 Scope, CONST UINT8 **Ptr, CONST UINT8 *End,
                          AmlFrame *Frame, AmlValue *Out) {
     while (*Ptr < End) {
         if (Frame && Frame->Returned) return TRUE;
@@ -1220,7 +1220,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             return FALSE;
         }
 
-        const UINT8 *P = *Ptr;
+        CONST UINT8 *P = *Ptr;
         UINT8 Op = *P++;
 
         switch (Op) {
@@ -1261,7 +1261,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 Out->Kind = AMLV_STRING;
                 Out->Integer = (UINT64)(UINTPTR)P;
                 Out->Data = P;
-                const UINT8 *S = P;
+                CONST UINT8 *S = P;
                 while (S < End && *S) S++;
                 Out->DataLen = (UINT32)(S - P);
                 Out->NumElements = 0;
@@ -1271,12 +1271,12 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             }
 
             case AML_BUFFER_OP: {
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 UINT32 PkgLen = ReadPkgLength(&P2, End);
-                const UINT8 *PkgEnd = P2 + PkgLen;
+                CONST UINT8 *PkgEnd = P2 + PkgLen;
                 if (PkgEnd > End || PkgLen == 0) { *Ptr = End; return FALSE; }
 
-                const UINT8 *SizeEnd = SkipTermArg(P2, PkgEnd);
+                CONST UINT8 *SizeEnd = SkipTermArg(P2, PkgEnd);
                 if (!SizeEnd) SizeEnd = P2;
 
                 Out->Kind = AMLV_BUFFER;
@@ -1290,9 +1290,9 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_PACKAGE_OP:
             case AML_VAR_PACKAGE_OP: {
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 UINT32 PkgLen = ReadPkgLength(&P2, End);
-                const UINT8 *PkgEnd = P2 + PkgLen;
+                CONST UINT8 *PkgEnd = P2 + PkgLen;
                 if (PkgEnd > End || PkgLen == 0) { *Ptr = End; return FALSE; }
 
                 UINT32 NumElem = 0;
@@ -1338,12 +1338,12 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_STORE_OP: {
                 AmlValue Src = AMLV_MAKE(AMLV_UNINITIALIZED);
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 if (!ExecTermList(Scope, &P2, End, Frame, &Src)) {
                     *Ptr = End;
                     return FALSE;
                 }
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Src);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Src);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 *Out = Src;
@@ -1358,7 +1358,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_LEQUAL_OP: case AML_LGREATER_OP: case AML_LLESS_OP:
             case AML_LAND_OP: case AML_LOR_OP: {
                 AmlValue A = {0}, B = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 if (!ExecTermList(Scope, &P2, End, Frame, &A)) { *Ptr = End; return FALSE; }
                 if (!ExecTermList(Scope, &P2, End, Frame, &B)) { *Ptr = End; return FALSE; }
 
@@ -1388,7 +1388,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 Out->DataLen = 0;
                 Out->NumElements = 0;
 
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1396,7 +1396,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_DIVIDE_OP: {
                 AmlValue A = {0}, B = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 ExecTermList(Scope, &P2, End, Frame, &B);
 
@@ -1406,9 +1406,9 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 AmlValue Rem = AMLV_MAKE(AMLV_INTEGER); Rem.Integer = r;
                 AmlValue Quo = AMLV_MAKE(AMLV_INTEGER); Quo.Integer = q;
 
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Rem);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Rem);
                 if (P3 == P2 && P2 < End) P3++;
-                const UINT8 *P4 = WriteTarget(Scope, P3, End, Frame, Quo);
+                CONST UINT8 *P4 = WriteTarget(Scope, P3, End, Frame, Quo);
                 if (P4 == P3 && P3 < End) P4++;
 
                 Out->Kind = AMLV_INTEGER;
@@ -1419,11 +1419,11 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_NOT_OP: case AML_LNOT_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 Out->Kind = AMLV_INTEGER;
                 Out->Integer = (Op == AML_LNOT_OP) ? (A.Integer ? 0 : 1) : ~A.Integer;
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1432,7 +1432,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_FIND_SET_LEFT_BIT_OP:
             case AML_FIND_SET_RIGHT_BIT_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 UINT64 v = A.Integer;
                 UINT64 r = 0xFFFFFFFFFFFFFFFFULL;
@@ -1447,7 +1447,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 }
                 Out->Kind = AMLV_INTEGER;
                 Out->Integer = r;
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1458,7 +1458,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 // We read the current value through a "ReadName" path,
                 // modify, and write back. For Locals/Args this is straightforward.
                 AmlValue T = AMLV_MAKE(AMLV_UNINITIALIZED);
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 if (P2 < End) {
                     UINT8 D = *P2;
                     if ((D >= AML_LOCAL0_OP && D <= AML_LOCAL7_OP) && Frame) {
@@ -1474,11 +1474,11 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 if (T.Kind == AMLV_UNINITIALIZED) { T.Kind = AMLV_INTEGER; T.Integer = 0; }
                 if (Op == AML_INCREMENT_OP) T.Integer++;
                 else T.Integer--;
-                const UINT8 *P3 = WriteTarget(Scope, P2 - ((P2 > P && Frame) ? 1 : 0),
+                CONST UINT8 *P3 = WriteTarget(Scope, P2 - ((P2 > P && Frame) ? 1 : 0),
                                               End, Frame, T);
                 // Simpler: re-write using a fresh pointer at the operand start.
-                const UINT8 *OperandStart = P;
-                const UINT8 *P4 = WriteTarget(Scope, OperandStart, End, Frame, T);
+                CONST UINT8 *OperandStart = P;
+                CONST UINT8 *P4 = WriteTarget(Scope, OperandStart, End, Frame, T);
                 if (P4 == OperandStart && OperandStart < End) P4++;
                 P = P4;
                 *Out = T;
@@ -1487,7 +1487,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_RETURN_OP: {
                 AmlValue V = AMLV_MAKE(AMLV_INTEGER);
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 if (P2 < End) {
                     ExecTermList(Scope, &P2, End, Frame, &V);
                 }
@@ -1503,14 +1503,14 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_IF_OP: {
                 UINT32 PkgLen = ReadPkgLength(&P, End);
                 if (PkgLen == 0) { *Ptr = End; return FALSE; }
-                const UINT8 *IfEnd = P + PkgLen;
+                CONST UINT8 *IfEnd = P + PkgLen;
                 if (IfEnd > End) IfEnd = End;
 
                 AmlValue Pred = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Pred);
                 if (Pred.Integer) {
-                    const UINT8 *Body = P2;
+                    CONST UINT8 *Body = P2;
                     ExecTermList(Scope, &Body, IfEnd, Frame, Out);
                 }
                 P = IfEnd;
@@ -1519,11 +1519,11 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     P++;
                     UINT32 E2Len = ReadPkgLength(&P, End);
                     if (E2Len == 0) { *Ptr = End; return FALSE; }
-                    const UINT8 *ElseEnd = P + E2Len;
+                    CONST UINT8 *ElseEnd = P + E2Len;
                     if (ElseEnd > End) ElseEnd = End;
 
                     if (!Pred.Integer) {
-                        const UINT8 *Body = P;
+                        CONST UINT8 *Body = P;
                         ExecTermList(Scope, &Body, ElseEnd, Frame, Out);
                     }
                     P = ElseEnd;
@@ -1534,20 +1534,20 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_WHILE_OP: {
                 UINT32 PkgLen = ReadPkgLength(&P, End);
                 if (PkgLen == 0) { *Ptr = End; return FALSE; }
-                const UINT8 *LoopEnd = P + PkgLen;
+                CONST UINT8 *LoopEnd = P + PkgLen;
                 if (LoopEnd > End) LoopEnd = End;
 
-                const UINT8 *PredStart = P;
+                CONST UINT8 *PredStart = P;
                 INT Safety = 0;
                 while (++Safety < AML_WHILE_SAFETY) {
                     if (Frame && Frame->Returned) break;
 
-                    const UINT8 *P2 = PredStart;
+                    CONST UINT8 *P2 = PredStart;
                     AmlValue Pred = {0};
                     if (!ExecTermList(Scope, &P2, LoopEnd, Frame, &Pred)) break;
                     if (!Pred.Integer) break;
 
-                    const UINT8 *Body = P2;
+                    CONST UINT8 *Body = P2;
                     if (!ExecTermList(Scope, &Body, LoopEnd, Frame, Out)) break;
 
                     if (Frame && Frame->Returned) break;
@@ -1573,7 +1573,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_NOTIFY_OP: {
                 // Notify(Target, Value): both are TermArgs, no result.
                 AmlValue Tgt = {0}, Val = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Tgt);
                 ExecTermList(Scope, &P2, End, Frame, &Val);
                 Out->Kind = AMLV_UNINITIALIZED;
@@ -1583,13 +1583,13 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_TO_INTEGER_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 Out->Kind = AMLV_INTEGER;
                 if (A.Kind == AMLV_STRING || A.Kind == AMLV_BUFFER) {
                     // Parse ASCII decimal (simple)
                     UINT64 v = 0;
-                    const UINT8 *S = A.Data;
+                    CONST UINT8 *S = A.Data;
                     UINT32 N = A.DataLen;
                     for (UINT32 I = 0; I < N; I++) {
                         UINT8 C = S[I];
@@ -1600,7 +1600,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 } else {
                     Out->Integer = A.Integer;
                 }
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1608,7 +1608,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_TO_BUFFER_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 if (A.Kind == AMLV_BUFFER) {
                     *Out = A;
@@ -1619,7 +1619,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     Out->NumElements = 0;
                     Out->Integer = 0;
                 }
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1627,7 +1627,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_TO_STRING_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 if (A.Kind == AMLV_STRING) {
                     *Out = A;
@@ -1638,7 +1638,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     Out->NumElements = 0;
                     Out->Integer = 0;
                 }
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1647,7 +1647,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
             case AML_TO_DECIMAL_STRING_OP:
             case AML_TO_HEX_STRING_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 // We don't have a string allocator here, so we return the
                 // integer value; a real string conversion would need a
@@ -1658,7 +1658,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 Out->DataLen = 0;
                 Out->NumElements = 0;
                 Out->Integer = A.Integer;
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1666,7 +1666,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_SIZE_OF_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 Out->Kind = AMLV_INTEGER;
                 if (A.Kind == AMLV_STRING) Out->Integer = A.DataLen;
@@ -1679,7 +1679,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_OBJECT_TYPE_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 Out->Kind = AMLV_INTEGER;
                 switch (A.Kind) {
@@ -1699,7 +1699,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 // supported without a backing store. We return the
                 // accumulated DataLen for SIZE_OF compatibility.
                 AmlValue A = {0}, B = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 ExecTermList(Scope, &P2, End, Frame, &B);
 
@@ -1709,7 +1709,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 Out->NumElements = Out->DataLen;
                 Out->Integer = Out->DataLen;
 
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1717,7 +1717,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_MID_OP: {
                 AmlValue Src = {0}, Idx = {0}, Len = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Src);
                 ExecTermList(Scope, &P2, End, Frame, &Idx);
                 ExecTermList(Scope, &P2, End, Frame, &Len);
@@ -1734,7 +1734,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 // Match(SearchPkg, Op1, Object1, Op2, Object2, StartIndex)
                 // We don't support package search — return ONES (not found).
                 AmlValue Tmp = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 for (int I = 0; I < 6; I++) {
                     if (!ExecTermList(Scope, &P2, End, Frame, &Tmp)) break;
                 }
@@ -1748,7 +1748,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 // Index(Buffer, Index) — returns an Integer (the byte) or a
                 // reference. We return the integer byte value.
                 AmlValue Buf = {0}, Idx = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Buf);
                 ExecTermList(Scope, &P2, End, Frame, &Idx);
                 Out->Kind = AMLV_INTEGER;
@@ -1760,7 +1760,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                            Idx.Integer < Buf.DataLen) {
                     Out->Integer = Buf.Data[Idx.Integer];
                 }
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, *Out);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 break;
@@ -1768,7 +1768,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_REF_OF_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 // We model RefOf as a NAMEREF-ish integer pointing to the
                 // same value. Good enough for Store/RefOf idioms.
@@ -1779,7 +1779,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_DEREF_OF_OP: {
                 AmlValue A = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &A);
                 *Out = A;
                 P = P2;
@@ -1788,9 +1788,9 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 
             case AML_COPY_OBJECT_OP: {
                 AmlValue Src = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Src);
-                const UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Src);
+                CONST UINT8 *P3 = WriteTarget(Scope, P2, End, Frame, Src);
                 if (P3 == P2 && P2 < End) P3++;
                 P = P3;
                 *Out = Src;
@@ -1805,12 +1805,12 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                 // These create a named field. We register a Name with 0.
                 // The Arg is the source buffer, the Name is the new field.
                 AmlValue Tmp = {0};
-                const UINT8 *P2 = P;
+                CONST UINT8 *P2 = P;
                 ExecTermList(Scope, &P2, End, Frame, &Tmp);   // source
                 // name follows
                 CHAR Segs[8][5];
                 BOOL IsRoot = FALSE;
-                const UINT8 *P3 = P2;
+                CONST UINT8 *P3 = P2;
                 INT N = ReadNameString(&P3, End, Segs, 8, &IsRoot);
                 if (N > 0) {
                     UINT32 Idx = NsResolveFrom(Scope, Segs, N, IsRoot);
@@ -1856,7 +1856,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     }
                     case AML_EXT_FROM_BCD_OP: {
                         AmlValue A = {0};
-                        const UINT8 *P2 = P;
+                        CONST UINT8 *P2 = P;
                         ExecTermList(Scope, &P2, End, Frame, &A);
                         UINT64 v = A.Integer, r = 0;
                         UINT64 mul = 1;
@@ -1868,7 +1868,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     }
                     case AML_EXT_TO_BCD_OP: {
                         AmlValue A = {0};
-                        const UINT8 *P2 = P;
+                        CONST UINT8 *P2 = P;
                         ExecTermList(Scope, &P2, End, Frame, &A);
                         UINT64 v = A.Integer, r = 0;
                         UINT64 shift = 0;
@@ -1880,7 +1880,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     }
                     case AML_EXT_COND_REF_OF_OP: {
                         AmlValue A = {0};
-                        const UINT8 *P2 = P;
+                        CONST UINT8 *P2 = P;
                         ExecTermList(Scope, &P2, End, Frame, &A);
                         *Out = A;
                         P = P2;
@@ -1888,7 +1888,7 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
                     }
                     case AML_EXT_FATAL_OP: {
                         AmlValue Type = {0}, Code = {0}, Arg = {0};
-                        const UINT8 *P2 = P;
+                        CONST UINT8 *P2 = P;
                         ExecTermList(Scope, &P2, End, Frame, &Type);
                         if (P2 + 4 <= End) {
                             Code.Kind = AMLV_INTEGER;
@@ -1992,13 +1992,13 @@ STATIC BOOL ExecTermList(UINT32 Scope, const UINT8 **Ptr, const UINT8 *End,
 // Path resolution (public)
 // ============================================================================
 
-STATIC INT ParsePath(const CHAR *Path, CHAR Segs[][5], INT MaxSegs, BOOL *IsRoot) {
+STATIC INT ParsePath(CONST CHAR *Path, CHAR Segs[][5], INT MaxSegs, BOOL *IsRoot) {
     if (!Path) return 0;
 
     INT N = 0;
     *IsRoot = FALSE;
 
-    const CHAR *P = Path;
+    CONST CHAR *P = Path;
     if (*P == '\\') { *IsRoot = TRUE; P++; }
 
     while (*P && N < MaxSegs) {
@@ -2021,7 +2021,7 @@ STATIC INT ParsePath(const CHAR *Path, CHAR Segs[][5], INT MaxSegs, BOOL *IsRoot
     return N;
 }
 
-STATIC BOOL ResolvePath(const CHAR *Path, AmlValue *Out) {
+STATIC BOOL ResolvePath(CONST CHAR *Path, AmlValue *Out) {
     if (!Path || !Out) return FALSE;
 
     CHAR Segs[16][5];
@@ -2074,7 +2074,7 @@ VOID AmlInit(SDTHeader *Dsdt, SDTHeader **Ssdts, INT SsdtCount) {
     if (Dsdt) {
         SDTHeader *VirtDsdt = Dsdt;
         if (VirtDsdt && VirtDsdt->Length >= 36) {
-            const UINT8 *Base = (const UINT8 *)VirtDsdt;
+            CONST UINT8 *Base = (CONST UINT8 *)VirtDsdt;
             ParseTermList(0, Base + 36, Base + VirtDsdt->Length);
         }
     }
@@ -2084,7 +2084,7 @@ VOID AmlInit(SDTHeader *Dsdt, SDTHeader **Ssdts, INT SsdtCount) {
         if (!Phys) continue;
         SDTHeader *Virt = Ssdts[I];
         if (!Virt || Virt->Length < 36) continue;
-        const UINT8 *Base = (const UINT8 *)Virt;
+        CONST UINT8 *Base = (CONST UINT8 *)Virt;
         ParseTermList(0, Base + 36, Base + Virt->Length);
     }
 
@@ -2092,7 +2092,7 @@ VOID AmlInit(SDTHeader *Dsdt, SDTHeader **Ssdts, INT SsdtCount) {
                   GAml.Count, GAml.OpRegionCount, GAml.FieldCount);
 }
 
-BOOL AmlExecByPath(const CHAR *Path, UINT64 *Out) {
+BOOL AmlExecByPath(CONST CHAR *Path, UINT64 *Out) {
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
     GMethodDepth = 0;
@@ -2101,11 +2101,11 @@ BOOL AmlExecByPath(const CHAR *Path, UINT64 *Out) {
     return TRUE;
 }
 
-BOOL AmlGetInteger(const CHAR *Path, UINT64 *Out) {
+BOOL AmlGetInteger(CONST CHAR *Path, UINT64 *Out) {
     return AmlExecByPath(Path, Out);
 }
 
-BOOL AmlGetString(const CHAR *Path, CHAR *Out, INT MaxLen) {
+BOOL AmlGetString(CONST CHAR *Path, CHAR *Out, INT MaxLen) {
     if (!Out || MaxLen <= 0) return FALSE;
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
@@ -2120,14 +2120,14 @@ BOOL AmlGetString(const CHAR *Path, CHAR *Out, INT MaxLen) {
     return TRUE;
 }
 
-BOOL AmlFindPath(const CHAR *Path) {
+BOOL AmlFindPath(CONST CHAR *Path) {
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
     GMethodDepth = 0;
     return ResolvePath(Path, &V);
 }
 
-const CHAR *AmlGetKind(const CHAR *Path) {
+CONST CHAR *AmlGetKind(CONST CHAR *Path) {
     if (!Path) return "Unknown";
 
     CHAR Segs[16][5];
@@ -2155,7 +2155,7 @@ const CHAR *AmlGetKind(const CHAR *Path) {
     return "Unknown";
 }
 
-INT AmlGetPackageCount(const CHAR *Path) {
+INT AmlGetPackageCount(CONST CHAR *Path) {
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
     GMethodDepth = 0;
@@ -2164,7 +2164,7 @@ INT AmlGetPackageCount(const CHAR *Path) {
     return (INT)V.NumElements;
 }
 
-BOOL AmlGetPackageInt(const CHAR *Path, INT Index, UINT64 *Out) {
+BOOL AmlGetPackageInt(CONST CHAR *Path, INT Index, UINT64 *Out) {
     if (Index < 0 || !Out) return FALSE;
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
@@ -2173,15 +2173,15 @@ BOOL AmlGetPackageInt(const CHAR *Path, INT Index, UINT64 *Out) {
     if (V.Kind != AMLV_PACKAGE || !V.Data) return FALSE;
     if (V.NumElements == 0 || Index >= (INT)V.NumElements) return FALSE;
 
-    const UINT8 *P = V.Data;
-    const UINT8 *End = P + V.DataLen;
+    CONST UINT8 *P = V.Data;
+    CONST UINT8 *End = P + V.DataLen;
 
     AmlFrame Sub = {0};
     AmlValue Val = AMLV_MAKE(AMLV_UNINITIALIZED);
 
     for (INT I = 0; I <= Index; I++) {
         if (P >= End) return FALSE;
-        const UINT8 *Save = P;
+        CONST UINT8 *Save = P;
         if (!ExecTermList(0, &P, End, &Sub, &Val)) {
             P = SkipTermArg(Save, End);
             if (!P) return FALSE;
@@ -2191,7 +2191,7 @@ BOOL AmlGetPackageInt(const CHAR *Path, INT Index, UINT64 *Out) {
     return TRUE;
 }
 
-BOOL AmlGetPackageString(const CHAR *Path, INT Index, CHAR *Out, INT MaxLen) {
+BOOL AmlGetPackageString(CONST CHAR *Path, INT Index, CHAR *Out, INT MaxLen) {
     if (Index < 0 || !Out || MaxLen <= 0) return FALSE;
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
@@ -2200,15 +2200,15 @@ BOOL AmlGetPackageString(const CHAR *Path, INT Index, CHAR *Out, INT MaxLen) {
     if (V.Kind != AMLV_PACKAGE || !V.Data) return FALSE;
     if (V.NumElements == 0 || Index >= (INT)V.NumElements) return FALSE;
 
-    const UINT8 *P = V.Data;
-    const UINT8 *End = P + V.DataLen;
+    CONST UINT8 *P = V.Data;
+    CONST UINT8 *End = P + V.DataLen;
 
     AmlFrame Sub = {0};
     AmlValue Val = AMLV_MAKE(AMLV_UNINITIALIZED);
 
     for (INT I = 0; I <= Index; I++) {
         if (P >= End) return FALSE;
-        const UINT8 *Save = P;
+        CONST UINT8 *Save = P;
         if (!ExecTermList(0, &P, End, &Sub, &Val)) {
             P = SkipTermArg(Save, End);
             if (!P) return FALSE;
@@ -2227,7 +2227,7 @@ BOOL AmlGetPackageString(const CHAR *Path, INT Index, CHAR *Out, INT MaxLen) {
 // Method call with arguments (public)
 // ============================================================================
 
-BOOL AmlCallMethod(const CHAR *Path, INT ArgCount, AmlValue *Args, AmlValue *Out) {
+BOOL AmlCallMethod(CONST CHAR *Path, INT ArgCount, AmlValue *Args, AmlValue *Out) {
     if (!Path || !Out) return FALSE;
 
     CHAR Segs[16][5];
@@ -2246,7 +2246,7 @@ BOOL AmlCallMethod(const CHAR *Path, INT ArgCount, AmlValue *Args, AmlValue *Out
     return CallMethod(E, Args, ArgCount, Out);
 }
 
-BOOL AmlCallMethodInts(const CHAR *Path, INT ArgCount, UINT64 *IntArgs,
+BOOL AmlCallMethodInts(CONST CHAR *Path, INT ArgCount, UINT64 *IntArgs,
                        UINT64 *OutInt) {
     AmlValue Args[AML_MAX_ARGS] = {0};
     if (ArgCount > AML_MAX_ARGS) ArgCount = AML_MAX_ARGS;
@@ -2260,7 +2260,7 @@ BOOL AmlCallMethodInts(const CHAR *Path, INT ArgCount, UINT64 *IntArgs,
     return TRUE;
 }
 
-BOOL AmlGetValue(const CHAR *Path, AmlValue *Out) {
+BOOL AmlGetValue(CONST CHAR *Path, AmlValue *Out) {
     if (!Path || !Out) return FALSE;
     AmlValue V = AMLV_MAKE(AMLV_UNINITIALIZED);
     GInstructionCounter = 0;
@@ -2280,18 +2280,18 @@ AmlValue AmlMakeInteger(UINT64 Val) {
     return V;
 }
 
-AmlValue AmlMakeString(const CHAR *Str) {
+AmlValue AmlMakeString(CONST CHAR *Str) {
     AmlValue V = AMLV_MAKE(AMLV_STRING);
-    V.Data = (const UINT8 *)Str;
+    V.Data = (CONST UINT8 *)Str;
     V.DataLen = StrLen(Str);
     V.NumElements = 0;
     V.Integer = (UINT64)(UINTPTR)Str;
     return V;
 }
 
-AmlValue AmlMakeBuffer(const VOID *Data, UINT32 Len) {
+AmlValue AmlMakeBuffer(CONST VOID *Data, UINT32 Len) {
     AmlValue V = AMLV_MAKE(AMLV_BUFFER);
-    V.Data = (const UINT8 *)Data;
+    V.Data = (CONST UINT8 *)Data;
     V.DataLen = Len;
     V.NumElements = Len;
     V.Integer = Len;
@@ -2302,7 +2302,7 @@ AmlValue AmlMakeBuffer(const VOID *Data, UINT32 Len) {
 // Sleep states
 // ============================================================================
 
-STATIC BOOL AmlGetNameSegByString(const CHAR *Name, CHAR *OutSeg) {
+STATIC BOOL AmlGetNameSegByString(CONST CHAR *Name, CHAR *OutSeg) {
     INT Len = StrLen(Name);
     for (INT I = 0; I < 4; I++) {
         OutSeg[I] = (I < Len) ? Name[I] : '_';
@@ -2311,7 +2311,7 @@ STATIC BOOL AmlGetNameSegByString(const CHAR *Name, CHAR *OutSeg) {
     return TRUE;
 }
 
-BOOL AmlGetSleepSlpTyp(const CHAR *Name, UINT8 *OutSlpTyp) {
+BOOL AmlGetSleepSlpTyp(CONST CHAR *Name, UINT8 *OutSlpTyp) {
     if (!Name || !OutSlpTyp) return FALSE;
 
     GInstructionCounter = 0;
@@ -2339,8 +2339,8 @@ BOOL AmlGetSleepSlpTyp(const CHAR *Name, UINT8 *OutSlpTyp) {
     }
 
     if (E->Kind == AML_ENTRY_NAME) {
-        const UINT8 *P = E->Code;
-        const UINT8 *End = P + E->CodeLen;
+        CONST UINT8 *P = E->Code;
+        CONST UINT8 *End = P + E->CodeLen;
         if (P >= End) return FALSE;
 
         UINT8 V = *P;
@@ -2350,11 +2350,11 @@ BOOL AmlGetSleepSlpTyp(const CHAR *Name, UINT8 *OutSlpTyp) {
         if (V == AML_PACKAGE_OP || V == AML_VAR_PACKAGE_OP) {
             AmlValue Pkg = AMLV_MAKE(AMLV_UNINITIALIZED);
             AmlFrame Sub = {0};
-            const UINT8 *Ptr = P;
+            CONST UINT8 *Ptr = P;
             if (ExecTermList(Idx, &Ptr, End, &Sub, &Pkg) &&
                 Pkg.Kind == AMLV_PACKAGE) {
-                const UINT8 *Q = Pkg.Data;
-                const UINT8 *QEnd = Q + Pkg.DataLen;
+                CONST UINT8 *Q = Pkg.Data;
+                CONST UINT8 *QEnd = Q + Pkg.DataLen;
                 AmlValue First = AMLV_MAKE(AMLV_UNINITIALIZED);
                 if (Q < QEnd && ExecTermList(0, &Q, QEnd, &Sub, &First)) {
                     *OutSlpTyp = (UINT8)(First.Integer & 0x07);
@@ -2367,7 +2367,7 @@ BOOL AmlGetSleepSlpTyp(const CHAR *Name, UINT8 *OutSlpTyp) {
 
         AmlFrame Sub = {0};
         AmlValue Val = AMLV_MAKE(AMLV_UNINITIALIZED);
-        const UINT8 *Ptr = P;
+        CONST UINT8 *Ptr = P;
         if (ExecTermList(Idx, &Ptr, End, &Sub, &Val)) {
             *OutSlpTyp = (UINT8)(Val.Integer & 0x07);
             return TRUE;
@@ -2393,7 +2393,7 @@ BOOL AmlGetS3SlpTyp(UINT8 *OutSlpTyp) {
 // Diagnostics
 // ============================================================================
 
-STATIC const CHAR *EntryKindToStr(AmlEntryKind Kind) {
+STATIC CONST CHAR *EntryKindToStr(AmlEntryKind Kind) {
     switch (Kind) {
         case AML_ENTRY_SCOPE:       return "Scope";
         case AML_ENTRY_NAME:        return "Name";
@@ -2440,7 +2440,7 @@ VOID AmlDumpNamespace(UINT32 MaxDepth) {
     }
 }
 
-VOID AmlDumpEntry(const CHAR *Path) {
+VOID AmlDumpEntry(CONST CHAR *Path) {
     if (!Path) return;
 
     CHAR Segs[16][5];

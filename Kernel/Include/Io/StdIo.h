@@ -30,8 +30,9 @@ typedef enum {
 
 /* Lifecycle */
 VOID  StdIoInit(VOID);
-KObj *StdIoCreateConsole(const CHAR *Name);     /* refcount+1 */
+KObj *StdIoCreateConsole(CONST CHAR *Name);     /* refcount+1 */
 KObj *StdIoGetDefaultConsole(VOID);              /* refcount+1 */
+KObj *StdIoGetDefaultStdin(VOID);
 
 /* Channel binding (per current task) */
 INT   StdIoBind(StdIoChannel Ch, KObj *Obj);    /* takes a ref */
@@ -39,17 +40,17 @@ VOID  StdIoUnbind(StdIoChannel Ch);
 KObj *StdIoGetBinding(StdIoChannel Ch);         /* refcount+1 */
 
 /* Channel write/read */
-INT StdIoWriteChannel(StdIoChannel Ch, const VOID *Buf, UINT32 Size);
-INT StdIoPrintChannel(StdIoChannel Ch, const CHAR *Str);
-INT StdIoPrintfChannel(StdIoChannel Ch, const CHAR *Fmt, ...);
+INT StdIoWriteChannel(StdIoChannel Ch, CONST VOID *Buf, UINT32 Size);
+INT StdIoPrintChannel(StdIoChannel Ch, CONST CHAR *Str);
+INT StdIoPrintfChannel(StdIoChannel Ch, CONST CHAR *Fmt, ...);
 INT StdIoReadChannel(StdIoChannel Ch, VOID *Buf, UINT32 Size, UINT32 *Read);
 
 /* Explicit target (for kernel code that has a KObj already) */
-INT StdIoWriteTo(KObj *Con, const VOID *Buf, UINT32 Size);
-INT StdIoPrintTo(KObj *Con, const CHAR *Str);
-INT StdIoPrintfTo(KObj *Con, const CHAR *Fmt, ...);
+INT StdIoWriteTo(KObj *Con, CONST VOID *Buf, UINT32 Size);
+INT StdIoPrintTo(KObj *Con, CONST CHAR *Str);
+INT StdIoPrintfTo(KObj *Con, CONST CHAR *Fmt, ...);
 INT StdIoReadFrom(KObj *Con, VOID *Buf, UINT32 Size, UINT32 *Read);
 
 /* Kernel logs — always go to the DEFAULT console, NEVER to Cur->StdoutObj */
-INT KLogPrint(const CHAR *Str);
-INT KLogPrintf(const CHAR *Fmt, ...);
+INT KLogPrint(CONST CHAR *Str);
+INT KLogPrintf(CONST CHAR *Fmt, ...);

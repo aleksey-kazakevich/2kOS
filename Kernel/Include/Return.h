@@ -27,7 +27,6 @@
 // Do not use INCORRECT_ERROR_CODE in RETURN macro
 #define INCORRECT_ERROR_CODE -999
 
-extern INT LastCode;
 STATIC INT LeastCode = ALREADY_RUNNING;
 
 typedef struct {
@@ -35,36 +34,45 @@ typedef struct {
     INT Code;
 } ErrorState;
 
-#define RETURN(Code) do { \
-        if (Code < LeastCode) return INCORRECT_ERROR_CODE; \
-        LastCode = Code; \
-        return Code; \
+#define _RETURN_GET_ARG_2(_1, _2, NAME, ...) NAME
+#define _RETURN_VOID_OR_VAL(...) _RETURN_GET_ARG_2(__VA_ARGS__, _RETURN_WITH_VAL, _RETURN_VOID)
+
+#define _RETURN_VOID() return
+
+#define _RETURN_WITH_VAL(val) do { \
+        if (_Generic((0, val), int: 1, default: 0)) \
+        { \
+            long long _is_int = _Generic((0, val), int: 1, default: 0); \
+            long long _v = _is_int ? (long long)_Generic((0, val), int: (0, val), default: 0) : 0; \
+            if (_is_int && _v < LeastCode) { \
+                return (_Generic((0, val), int: INCORRECT_ERROR_CODE, default: val)); \
+            } \
+        } \
+        return val; \
     } while (0)
 
-STATIC INLINE INT GetLastCode(VOID) {
-    return LastCode;
-}
+#define RETURN(...) _RETURN_VOID_OR_VAL(0, ##__VA_ARGS__)(__VA_ARGS__)
 
 STATIC INLINE ErrorState IsError(INT Value) {
     if (Value < LeastCode) {
 	ErrorState TrueState;
 	TrueState.IsError = TRUE;
 	TrueState.Code = INCORRECT_VALUE;
-	return TrueState;
+	RETURN(TrueState);
     }
     if (Value < 0) {
 	ErrorState TrueState;
 	TrueState.IsError = TRUE;
         TrueState.Code = Value;
-	return TrueState;
+	RETURN(TrueState);
     }
     ErrorState FalseState;
     FalseState.IsError = FALSE;
     FalseState.Code = 0;
-    return FalseState;
+    RETURN(FalseState);
 }
 
-STATIC INLINE const CHAR* ReturnCode2String(INT Code) {
+STATIC INLINE CONST CHAR* ReturnCode2String(INT Code) {
     if (Code > 0) return "";
     if (Code < LeastCode) return "";
     switch (Code) {

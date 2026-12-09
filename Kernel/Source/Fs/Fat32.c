@@ -17,7 +17,7 @@ STATIC INT Fat32ReadSectors(Fat32 *Fat, UINT64 Sector, UINT32 Count, VOID *Buf) 
     return Fat->Dev->Read(Fat->Dev, Sector, Count, Buf);
 }
 
-STATIC INT Fat32WriteSectors(Fat32 *Fat, UINT64 Sector, UINT32 Count, const VOID *Buf) {
+STATIC INT Fat32WriteSectors(Fat32 *Fat, UINT64 Sector, UINT32 Count, CONST VOID *Buf) {
     return Fat->Dev->Write(Fat->Dev, Sector, Count, Buf);
 }
 
@@ -35,7 +35,7 @@ STATIC INT Fat32ReadCluster(Fat32 *Fat, UINT32 Cluster, UINT8 *Buffer) {
     return Fat32ReadSectors(Fat, Sector, Fat->SectorsPerCluster, Buffer);
 }
 
-STATIC INT Fat32WriteCluster(Fat32 *Fat, UINT32 Cluster, const UINT8 *Buffer) {
+STATIC INT Fat32WriteCluster(Fat32 *Fat, UINT32 Cluster, CONST UINT8 *Buffer) {
     if (Cluster < 2) return -1;
     UINT64 Sector = Fat->DataStart + (UINT64)(Cluster - 2) * Fat->SectorsPerCluster;
     return Fat32WriteSectors(Fat, Sector, Fat->SectorsPerCluster, Buffer);
@@ -106,7 +106,7 @@ STATIC VOID Fat32UpdateFsInfo(Fat32 *Fat) {
     Fat->Dirty = 0;
 }
 
-STATIC UINT8 Fat32Checksum(const UINT8 *Name) {
+STATIC UINT8 Fat32Checksum(CONST UINT8 *Name) {
     UINT8 Sum = 0;
     for (INT I = 0; I < 11; I++) {
         Sum = ((Sum & 1) ? 0x80 : 0) + (Sum >> 1) + Name[I];
@@ -114,7 +114,7 @@ STATIC UINT8 Fat32Checksum(const UINT8 *Name) {
     return Sum;
 }
 
-STATIC VOID Fat32NameFromEntry(CHAR *Dest, const UINT8 *Name) {
+STATIC VOID Fat32NameFromEntry(CHAR *Dest, CONST UINT8 *Name) {
     INT I, J = 0;
 
     for (I = 0; I < 8 && Name[I] != ' '; I++) {
@@ -133,7 +133,7 @@ STATIC VOID Fat32NameFromEntry(CHAR *Dest, const UINT8 *Name) {
     Dest[J] = '\0';
 }
 
-STATIC VOID Fat32NameToEntry(UINT8 *Dest, const CHAR *Name, UINT8 *Checksum) {
+STATIC VOID Fat32NameToEntry(UINT8 *Dest, CONST CHAR *Name, UINT8 *Checksum) {
     for (INT I = 0; I < 11; I++) Dest[I] = ' ';
 
     INT I = 0;
@@ -158,7 +158,7 @@ STATIC VOID Fat32NameToEntry(UINT8 *Dest, const CHAR *Name, UINT8 *Checksum) {
 }
 
 STATIC INT Fat32CreateLfnEntries(Fat32 *Fat, UINT8 *ClusterBuf, INT *Offset,
-                                 const CHAR *Name, UINT8 Checksum, INT IsLast) {
+                                 CONST CHAR *Name, UINT8 Checksum, INT IsLast) {
     (VOID)Fat;
     USIZE NameLen = StrLen(Name);
     INT NumEntries = (NameLen + 12) / 13;
@@ -191,7 +191,7 @@ STATIC INT Fat32CreateLfnEntries(Fat32 *Fat, UINT8 *ClusterBuf, INT *Offset,
 // VFS OPERATIONS
 // ============================================================================
 
-STATIC INT Fat32Lookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
+STATIC INT Fat32Lookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result) {
     Fat32InodePrivate *Priv = (Fat32InodePrivate*)Dir->IPrivate;
     Fat32 *Fat = Priv->Fat;
 
@@ -313,7 +313,7 @@ STATIC INT Fat32Read(VfsInode *Inode, UINT64 Offset, VOID *Buf, UINT32 Size, UIN
     return 0;
 }
 
-STATIC INT Fat32Write(VfsInode *Inode, UINT64 Offset, const VOID *Buf,
+STATIC INT Fat32Write(VfsInode *Inode, UINT64 Offset, CONST VOID *Buf,
                       UINT32 Size, UINT32 *Written) {
     Fat32InodePrivate *Priv = (Fat32InodePrivate*)Inode->IPrivate;
     Fat32 *Fat = Priv->Fat;
@@ -324,7 +324,7 @@ STATIC INT Fat32Write(VfsInode *Inode, UINT64 Offset, const VOID *Buf,
     }
 
     UINT32 ClusterSize = Fat->BytesPerCluster;
-    const UINT8 *Buffer = (const UINT8*)Buf;
+    CONST UINT8 *Buffer = (CONST UINT8*)Buf;
     UINT32 ToWrite = Size;
     UINT32 Done = 0;
 
@@ -488,7 +488,7 @@ STATIC INT Fat32ReadDir(VfsInode *Dir, UINT64 *Pos, CHAR *Name,
     return 0;
 }
 
-STATIC INT Fat32Create(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **Result) {
+STATIC INT Fat32Create(VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, VfsInode **Result) {
     Fat32InodePrivate *Priv = (Fat32InodePrivate*)Dir->IPrivate;
     Fat32 *Fat = Priv->Fat;
 
@@ -655,12 +655,12 @@ STATIC INT Fat32Create(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **
     return 0;
 }
 
-STATIC INT Fat32Mkdir(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **Result) {
+STATIC INT Fat32Mkdir(VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, VfsInode **Result) {
     (VOID)Mode;
     return Fat32Create(Dir, Name, FT_DIR, Result);
 }
 
-STATIC INT Fat32Unlink(VfsInode *Dir, const CHAR *Name) {
+STATIC INT Fat32Unlink(VfsInode *Dir, CONST CHAR *Name) {
     Fat32InodePrivate *Priv = (Fat32InodePrivate*)Dir->IPrivate;
     Fat32 *Fat = Priv->Fat;
 
@@ -702,12 +702,12 @@ STATIC INT Fat32Unlink(VfsInode *Dir, const CHAR *Name) {
     return 0;
 }
 
-STATIC INT Fat32Rmdir(VfsInode *Dir, const CHAR *Name) {
+STATIC INT Fat32Rmdir(VfsInode *Dir, CONST CHAR *Name) {
     return Fat32Unlink(Dir, Name);
 }
 
-STATIC INT Fat32Rename(VfsInode *OldDir, const CHAR *OldName,
-                       VfsInode *NewDir, const CHAR *NewName) {
+STATIC INT Fat32Rename(VfsInode *OldDir, CONST CHAR *OldName,
+                       VfsInode *NewDir, CONST CHAR *NewName) {
     Fat32InodePrivate *OldPriv = (Fat32InodePrivate*)OldDir->IPrivate;
     Fat32 *Fat = OldPriv->Fat;
 
@@ -830,8 +830,29 @@ STATIC INT Fat32GetName(VfsInode *Inode, CHAR *Name, INT MaxLen) {
 }
 
 STATIC INT Fat32Chmod(VfsInode *Inode, UINT32 Mode) {
-    Inode->IMode = Mode;
-    return 0;
+    Fat32InodePrivate *Priv = (Fat32InodePrivate*)Inode->IPrivate;
+    Fat32 *Fat = Priv->Fat;
+
+    /* FAT32 has no POSIX mode. The only writable bit is
+     * READ_ONLY. Encode it: if the caller asks for write by owner
+     * (0200), clear READ_ONLY; otherwise set it. */
+    UINT8 *Buf = (UINT8*)MemoryAllocate(Fat->BytesPerCluster);
+    if (!Buf) RETURN(NO_MEMORY);
+    if (Fat32ReadCluster(Fat, Priv->DirCluster, Buf) != 0) {
+        MemoryFree(Buf);
+        RETURN(IO_ERROR);
+    }
+
+    Fat32DirEntry *Entry = (Fat32DirEntry*)(Buf + Priv->EntryOffset);
+    UINT8 Attr = Entry->Attr & ~FAT_ATTR_READ_ONLY;
+    if (!(Mode & 0200)) Attr |= FAT_ATTR_READ_ONLY;
+    Entry->Attr = Attr;
+
+    Fat32WriteCluster(Fat, Priv->DirCluster, Buf);
+    MemoryFree(Buf);
+
+    Inode->IMode = (Mode & 0777) | (Inode->IMode & 0xF000);
+    RETURN(SUCCESS);
 }
 
 STATIC INT Fat32Stat(VfsInode *Inode, VOID *StatBuf) {

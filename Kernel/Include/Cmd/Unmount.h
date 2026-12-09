@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdUnmountRegister(VOID);
-INT CmdUnmountHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdUnmountHandler(INT ArgC, CONST CHAR *ArgV[]);

@@ -8,6 +8,8 @@ typedef void VOID;
 
 #define STATIC static
 #define INLINE inline
+#define VOLATILE volatile
+#define CONST const
 
 typedef enum {
     FALSE = 0,

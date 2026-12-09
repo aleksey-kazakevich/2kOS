@@ -80,11 +80,11 @@ VOID CpuEnableXsave(VOID) {
     
     /* XGETBV: request XCR0 */
     UINT32 Eax, Edx;
-    asm volatile("xgetbv" : "=a"(Eax), "=d"(Edx) : "c"(0));
+    asm VOLATILE("xgetbv" : "=a"(Eax), "=d"(Edx) : "c"(0));
     UINT64 Xcr0 = ((UINT64)Edx << 32) | Eax;
     
     Xcr0 |= 0x07;  /* x87 + SSE + AVX */
     
     /* XSETBV */
-    asm volatile("xsetbv" : : "c"(0), "a"((UINT32)Xcr0), "d"((UINT32)(Xcr0 >> 32)));
+    asm VOLATILE("xsetbv" : : "c"(0), "a"((UINT32)Xcr0), "d"((UINT32)(Xcr0 >> 32)));
 }

@@ -99,7 +99,7 @@ VOID SysDeviceInit(VOID) {
     SpinLockInit(&GSysDevLock);
 }
 
-SysDevice *SysDeviceCreateRoot(const CHAR *Name) {
+SysDevice *SysDeviceCreateRoot(CONST CHAR *Name) {
     UINTPTR Flags = SpinLockAcquireIrq(&GSysDevLock);
 
     if (GRootDevice) {
@@ -126,8 +126,8 @@ SysDevice *SysDeviceCreateRoot(const CHAR *Name) {
 }
 
 SysDevice *SysDeviceCreate(SysDevice *Parent,
-                           const CHAR *Name,
-                           const CHAR *Description,
+                           CONST CHAR *Name,
+                           CONST CHAR *Description,
                            SysDeviceType Type) {
     if (!Name) return NULLPTR;
 
@@ -160,7 +160,7 @@ VOID SysDeviceDestroy(SysDevice *Dev) {
     SpinLockReleaseIrq(&GSysDevLock, Flags);
 }
 
-SysDevice *SysDeviceFind(const CHAR *Name) {
+SysDevice *SysDeviceFind(CONST CHAR *Name) {
     if (!Name) return NULLPTR;
 
     UINTPTR Flags = SpinLockAcquireIrq(&GSysDevLock);
@@ -219,7 +219,7 @@ VOID SysDeviceWalk(SysDeviceVisitor Visitor, VOID *UserData) {
     SpinLockReleaseIrq(&GSysDevLock, Flags);
 }
 
-const CHAR *SysDeviceStateToString(SysDeviceState State) {
+CONST CHAR *SysDeviceStateToString(SysDeviceState State) {
     switch (State) {
         case SYSDEV_STATE_UNKNOWN:   return "unknown";
         case SYSDEV_STATE_PRESENT:   return "present";
@@ -231,7 +231,7 @@ const CHAR *SysDeviceStateToString(SysDeviceState State) {
     }
 }
 
-const CHAR *SysDeviceTypeToString(SysDeviceType Type) {
+CONST CHAR *SysDeviceTypeToString(SysDeviceType Type) {
     switch (Type) {
         case SYSDEV_TYPE_ROOT:        return "root";
         case SYSDEV_TYPE_BUS:         return "bus";
@@ -303,7 +303,7 @@ INT SysDeviceFindResource(SysDevice *Dev, SysDeviceResType Type) {
     return -1;
 }
 
-const CHAR *SysDeviceResTypeToString(SysDeviceResType Type) {
+CONST CHAR *SysDeviceResTypeToString(SysDeviceResType Type) {
     switch (Type) {
         case SYSDEV_RES_IRQ:   return "irq";
         case SYSDEV_RES_MMIO:  return "mmio";
@@ -315,7 +315,7 @@ const CHAR *SysDeviceResTypeToString(SysDeviceResType Type) {
     }
 }
 
-STATIC SysDeviceProp *SysDeviceFindProp(SysDevice *Dev, const CHAR *Name) {
+STATIC SysDeviceProp *SysDeviceFindProp(SysDevice *Dev, CONST CHAR *Name) {
     for (UINT32 I = 0; I < Dev->PropCount; I++) {
         if (StrCaseCmp(Dev->Properties[I].Name, Name) == 0) {
             return &Dev->Properties[I];
@@ -324,7 +324,7 @@ STATIC SysDeviceProp *SysDeviceFindProp(SysDevice *Dev, const CHAR *Name) {
     return NULLPTR;
 }
 
-VOID SysDeviceSetProp(SysDevice *Dev, const CHAR *Name, const CHAR *Value) {
+VOID SysDeviceSetProp(SysDevice *Dev, CONST CHAR *Name, CONST CHAR *Value) {
     if (!Dev || !Name || !Value) return;
 
     SysDeviceProp *P = SysDeviceFindProp(Dev, Name);
@@ -337,25 +337,25 @@ VOID SysDeviceSetProp(SysDevice *Dev, const CHAR *Name, const CHAR *Value) {
     StrnCpy(P->Value, Value, SYSDEV_PROP_VALUE_MAX - 1);
 }
 
-VOID SysDeviceSetPropU32(SysDevice *Dev, const CHAR *Name, UINT32 Value) {
+VOID SysDeviceSetPropU32(SysDevice *Dev, CONST CHAR *Name, UINT32 Value) {
     CHAR Buf[SYSDEV_PROP_VALUE_MAX];
     SnPrintf(Buf, sizeof(Buf), "%u", Value);
     SysDeviceSetProp(Dev, Name, Buf);
 }
 
-VOID SysDeviceSetPropU64(SysDevice *Dev, const CHAR *Name, UINT64 Value) {
+VOID SysDeviceSetPropU64(SysDevice *Dev, CONST CHAR *Name, UINT64 Value) {
     CHAR Buf[SYSDEV_PROP_VALUE_MAX];
     SnPrintf(Buf, sizeof(Buf), "%llu", Value);
     SysDeviceSetProp(Dev, Name, Buf);
 }
 
-VOID SysDeviceSetPropHex(SysDevice *Dev, const CHAR *Name, UINT64 Value) {
+VOID SysDeviceSetPropHex(SysDevice *Dev, CONST CHAR *Name, UINT64 Value) {
     CHAR Buf[SYSDEV_PROP_VALUE_MAX];
     SnPrintf(Buf, sizeof(Buf), "0x%llX", Value);
     SysDeviceSetProp(Dev, Name, Buf);
 }
 
-const CHAR *SysDeviceGetProp(SysDevice *Dev, const CHAR *Name) {
+CONST CHAR *SysDeviceGetProp(SysDevice *Dev, CONST CHAR *Name) {
     if (!Dev || !Name) return NULLPTR;
     SysDeviceProp *P = SysDeviceFindProp(Dev, Name);
     return P ? P->Value : NULLPTR;

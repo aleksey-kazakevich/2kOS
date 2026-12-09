@@ -28,12 +28,12 @@
  * That is exactly the Linux `sudo su` / `sudo -i` behaviour.
  */
 
-INT CmdSuHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdSuHandler(INT ArgC, CONST CHAR *ArgV[]) {
     Task *Cur = GetCurrentTask();
     if (!Cur) return -1;
 
-    const CHAR *Target = (ArgC >= 2) ? ArgV[1] : "root";
-    const User *U = UserFindByName(Target);
+    CONST CHAR *Target = (ArgC >= 2) ? ArgV[1] : "root";
+    CONST User *U = UserFindByName(Target);
     if (!U) {
         StdErrPrintf("su: unknown user: %s\n", Target);
         return -1;
@@ -63,7 +63,7 @@ INT CmdSuHandler(INT ArgC, const CHAR *ArgV[]) {
 
         INT Rc = UserCheckPassword(Target, PassBuf);
 
-        volatile UINT8 *V = (volatile UINT8 *)PassBuf;
+        VOLATILE UINT8 *V = (VOLATILE UINT8 *)PassBuf;
         for (USIZE I = 0; I < sizeof(PassBuf); I++) V[I] = 0;
 
         if (Rc != SUCCESS) {

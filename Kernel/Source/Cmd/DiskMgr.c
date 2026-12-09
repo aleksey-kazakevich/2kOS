@@ -29,7 +29,7 @@ STATIC VOID CmdFormatSize(UINT64 Bytes, CHAR *Out, USIZE OutSize) {
 }
 
 /* Prints the GUID in the format XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX */
-STATIC VOID CmdFormatGuid(const UINT8 Raw[16], CHAR *Out, USIZE OutSize) {
+STATIC VOID CmdFormatGuid(CONST UINT8 Raw[16], CHAR *Out, USIZE OutSize) {
     UINT32 D1 = (UINT32)Raw[0]        | ((UINT32)Raw[1] << 8)
               | ((UINT32)Raw[2] << 16)| ((UINT32)Raw[3] << 24);
     UINT16 D2 = (UINT16)Raw[4]        | ((UINT16)Raw[5] << 8);
@@ -43,7 +43,7 @@ STATIC VOID CmdFormatGuid(const UINT8 Raw[16], CHAR *Out, USIZE OutSize) {
 }
 
 /* Checking if the volume is mounted (by the name of the disk or partition). */
-STATIC BOOL CmdIsVolumeMounted(const CHAR *VolName) {
+STATIC BOOL CmdIsVolumeMounted(CONST CHAR *VolName) {
     if (!VolName || !VfsRootInode) return FALSE;
 
     CHAR CheckPath[80];
@@ -91,7 +91,7 @@ STATIC VOID CmdPrintPartitionInfo(Partition *P) {
     CHAR SizeStr[32];
     CmdFormatSize(P->SizeInBytes, SizeStr, sizeof(SizeStr));
 
-    const CHAR *TypeStr = PartitionTypeToString(P->Type);
+    CONST CHAR *TypeStr = PartitionTypeToString(P->Type);
 
     if (P->IsGpt) {
         StdOutPrintf("  %-12s %-12s %-8s %-4s %s%s%s\n",
@@ -151,7 +151,7 @@ STATIC INT CmdDiskMgrList(VOID) {
  * Subcommand: info
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrInfo(const CHAR *DiskName) {
+STATIC INT CmdDiskMgrInfo(CONST CHAR *DiskName) {
     if (!DiskName) {
         StdErrPrintf("Usage: diskmgr info <disk>\n");
         return -1;
@@ -204,7 +204,7 @@ STATIC INT CmdDiskMgrInfo(const CHAR *DiskName) {
  * Subcommand: parts
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrPartitions(const CHAR *DiskName) {
+STATIC INT CmdDiskMgrPartitions(CONST CHAR *DiskName) {
     if (!DiskName) {
         StdErrPrintf("Usage: diskmgr parts <disk>\n");
         return -1;
@@ -251,7 +251,7 @@ STATIC INT CmdDiskMgrPartitions(const CHAR *DiskName) {
  * Helpers: section type analysis
  * ============================================================================ */
 
-STATIC BOOL ParseMbrType(const CHAR *Name, UINT8 *Out) {
+STATIC BOOL ParseMbrType(CONST CHAR *Name, UINT8 *Out) {
     if (!Name || !Out) return FALSE;
 
     if (StrCaseCmp(Name, "FAT32") == 0) { *Out = 0x0B; return TRUE; }
@@ -267,7 +267,7 @@ STATIC BOOL ParseMbrType(const CHAR *Name, UINT8 *Out) {
     return FALSE;
 }
 
-STATIC BOOL ParseGptType(const CHAR *Name, PartitionType *Out) {
+STATIC BOOL ParseGptType(CONST CHAR *Name, PartitionType *Out) {
     if (!Name || !Out) return FALSE;
 
     if (StrCaseCmp(Name, "FAT32") == 0) { *Out = PARTITION_TYPE_FAT32;      return TRUE; }
@@ -287,14 +287,14 @@ STATIC BOOL ParseGptType(const CHAR *Name, PartitionType *Out) {
  * Subcommand: init
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrInit(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrInit(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("Usage: diskmgr init <disk> <gpt|mbr>\n");
         return -1;
     }
 
-    const CHAR *DiskName = ArgV[2];
-    const CHAR *Scheme   = ArgV[3];
+    CONST CHAR *DiskName = ArgV[2];
+    CONST CHAR *Scheme   = ArgV[3];
 
     Disk *D = DiskMgrFindDisk(DiskName);
     if (!D) {
@@ -334,7 +334,7 @@ STATIC INT CmdDiskMgrInit(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: create
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrCreate(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrCreate(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 5) {
         StdErrPrintf("Usage: diskmgr create <disk> <size_mb> <type> [flags]\n");
         StdOutPrintf("  MBR: <type> = FAT32 | NTFS | Linux | EFI | SWAP | FAT16 | 0xNN\n");
@@ -342,14 +342,14 @@ STATIC INT CmdDiskMgrCreate(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    const CHAR *DiskName = ArgV[2];
+    CONST CHAR *DiskName = ArgV[2];
     INT SizeMBInt = AToI(ArgV[3]);
     if (SizeMBInt <= 0) {
     	StdErrPrintf("Invalid size: %s\n", ArgV[3]);
     	return -1;
     }
     UINT64 SizeMB = (UINT64)SizeMBInt;
-    const CHAR *TypeName = ArgV[4];
+    CONST CHAR *TypeName = ArgV[4];
 
     Disk *D = DiskMgrFindDisk(DiskName);
     if (!D) {
@@ -358,7 +358,7 @@ STATIC INT CmdDiskMgrCreate(INT ArgC, const CHAR *ArgV[]) {
     }
 
     BOOL UseGpt = FALSE;
-    const CHAR *Label = NULLPTR;
+    CONST CHAR *Label = NULLPTR;
     UINT64 ForcedStartLba = 0;
     BOOL HasStart = FALSE;
 
@@ -468,13 +468,13 @@ STATIC INT CmdDiskMgrCreate(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: delete
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrDelete(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrDelete(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("Usage: diskmgr delete <disk> <partition_index>\n");
         return -1;
     }
 
-    const CHAR *DiskName = ArgV[2];
+    CONST CHAR *DiskName = ArgV[2];
     UINT32 PartIndex = (UINT32)AToI(ArgV[3]);
 
     Disk *D = DiskMgrFindDisk(DiskName);
@@ -517,15 +517,15 @@ STATIC INT CmdDiskMgrDelete(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: label
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrLabel(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrLabel(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("Usage: diskmgr label <disk>:<part> <label>\n");
         StdOutPrintf("  Example: diskmgr label NVME1p1 rootfs\n");
         return -1;
     }
 
-    const CHAR *PartName = ArgV[2];
-    const CHAR *Label    = ArgV[3];
+    CONST CHAR *PartName = ArgV[2];
+    CONST CHAR *Label    = ArgV[3];
 
     Partition *P = DiskMgrFindPartition(PartName);
     if (!P) {
@@ -556,7 +556,7 @@ STATIC INT CmdDiskMgrLabel(INT ArgC, const CHAR *ArgV[]) {
 /* Find Disk or Partition by volume name. Returns:
  *   Kind: 0 — not found, 1 — Disk, 2 — Partition.
  * Fills in *OutDisk / *Output, StartLba, SectorCount, FsKind. */
-STATIC INT CmdResolveVolume(const CHAR *Name,
+STATIC INT CmdResolveVolume(CONST CHAR *Name,
                              Disk **OutDisk, Partition **OutPart) {
     if (!Name) return 0;
 
@@ -625,7 +625,7 @@ STATIC VOID CmdGetVolumeParams(Disk *D, Partition *P,
  * Subcommand: cfg <volume>
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrCfg(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrCfg(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr cfg <volume>\n");
         return -1;
@@ -649,8 +649,8 @@ STATIC INT CmdDiskMgrCfg(INT ArgC, const CHAR *ArgV[]) {
                   Fs == DISKCFG_FS_EXFAT ? "exFAT" :
                   Fs == DISKCFG_FS_ISO9660 ? "ISO9660" : "none");
 
-    const CHAR *CfgId   = P ? P->CfgId   : D->CfgId;
-    const CHAR *Alias   = P ? P->Alias   : D->Alias;
+    CONST CHAR *CfgId   = P ? P->CfgId   : D->CfgId;
+    CONST CHAR *Alias   = P ? P->Alias   : D->Alias;
     BOOL CfgValid       = P ? P->CfgValid : D->CfgValid;
     BOOL CfgStale       = P ? P->CfgStale : D->CfgStale;
     BOOL IsRoot         = P ? P->IsRoot   : D->IsRoot;
@@ -672,7 +672,7 @@ STATIC INT CmdDiskMgrCfg(INT ArgC, const CHAR *ArgV[]) {
  *   key: disk_name | is_root
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrSet(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 5) {
         StdErrPrintf("Usage: diskmgr set <volume> <key> <value>\n");
         StdOutPrintf("  keys: disk_name, is_root\n");
@@ -686,8 +686,8 @@ STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    const CHAR *Key   = ArgV[3];
-    const CHAR *Value = ArgV[4];
+    CONST CHAR *Key   = ArgV[3];
+    CONST CHAR *Value = ArgV[4];
 
     if (!D->Write) {
         StdErrPrintf("%s is read-only\n", D->Name);
@@ -695,7 +695,7 @@ STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
     }
 
     /* Determining whether the volume is mounted */
-    const CHAR *VolName = P ? P->Name : D->Name;
+    CONST CHAR *VolName = P ? P->Name : D->Name;
     if (CmdIsVolumeMounted(VolName)) {
         StdErrPrintf("%s is mounted. Unmount first: unmount %s\n",
                       VolName, VolName);
@@ -707,7 +707,7 @@ STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
     CmdGetVolumeParams(D, P, &StartLba, &SectorCount, &Fs);
 
     if (Fs == DISKCFG_FS_NONE) {
-        const CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
+        CONST CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
         if (FsName) {
             if (StrCmp(FsName, "fat32") == 0)      Fs = DISKCFG_FS_FAT32;
             else if (StrCmp(FsName, "exfat") == 0) Fs = DISKCFG_FS_EXFAT;
@@ -723,7 +723,7 @@ STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
     }
 
     /* Current values */
-    const CHAR *CurName = P ? P->Alias : D->Alias;
+    CONST CHAR *CurName = P ? P->Alias : D->Alias;
     BOOL CurIsRoot = P ? P->IsRoot : D->IsRoot;
 
     CHAR NewName[DISKCFG_NAME_MAX];
@@ -765,7 +765,7 @@ STATIC INT CmdDiskMgrSet(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: clear <volume>
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrClear(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrClear(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr clear <volume>\n");
         return -1;
@@ -787,7 +787,7 @@ STATIC INT CmdDiskMgrClear(INT ArgC, const CHAR *ArgV[]) {
         return -1;
     }
 
-    const CHAR *VolName = P ? P->Name : D->Name;
+    CONST CHAR *VolName = P ? P->Name : D->Name;
     if (CmdIsVolumeMounted(VolName)) {
         StdErrPrintf("%s is mounted. Unmount first.\n", VolName);
         return -1;
@@ -820,14 +820,14 @@ STATIC INT CmdDiskMgrClear(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: rename <volume> <new_name>
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrRename(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrRename(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 4) {
         StdErrPrintf("Usage: diskmgr rename <volume> <new_name>\n");
         return -1;
     }
 
     /* Proxy for set disk_names */
-    const CHAR *NewArgV[5];
+    CONST CHAR *NewArgV[5];
     NewArgV[0] = ArgV[0];
     NewArgV[1] = "set";
     NewArgV[2] = ArgV[2];
@@ -841,13 +841,13 @@ STATIC INT CmdDiskMgrRename(INT ArgC, const CHAR *ArgV[]) {
  * Subcommand: setroot / unsetroot
  * ============================================================================ */
 
-STATIC INT CmdDiskMgrSetRoot(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrSetRoot(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr setroot <volume>\n");
         return -1;
     }
 
-    const CHAR *NewArgV[5];
+    CONST CHAR *NewArgV[5];
     NewArgV[0] = ArgV[0];
     NewArgV[1] = "set";
     NewArgV[2] = ArgV[2];
@@ -856,13 +856,13 @@ STATIC INT CmdDiskMgrSetRoot(INT ArgC, const CHAR *ArgV[]) {
     return CmdDiskMgrSet(5, NewArgV);
 }
 
-STATIC INT CmdDiskMgrUnsetRoot(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrUnsetRoot(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr unsetroot <volume>\n");
         return -1;
     }
 
-    const CHAR *NewArgV[5];
+    CONST CHAR *NewArgV[5];
     NewArgV[0] = ArgV[0];
     NewArgV[1] = "set";
     NewArgV[2] = ArgV[2];
@@ -873,7 +873,7 @@ STATIC INT CmdDiskMgrUnsetRoot(INT ArgC, const CHAR *ArgV[]) {
 
 #define ROOTSETUP_MAX_PATH 512
 
-STATIC const CHAR GRootSetupEnvConf[] =
+STATIC CONST CHAR GRootSetupEnvConf[] =
     "# 2kOS environment\n"
     "#\n"
     "# BIN      — default directory for user-space binaries\n"
@@ -882,26 +882,19 @@ STATIC const CHAR GRootSetupEnvConf[] =
     "BIN=/bin\n"
     "PATH=/bin\n";
 
-/* Look up the USER.iso Limine module. */
-STATIC struct limine_file *RootSetupFindUserIso(VOID) {
-    STATIC const CHAR *Candidates[] = {
-        "USER.iso", "user.iso",
-        "installfiles/USER.iso", "installfiles/user.iso",
-        NULLPTR
-    };
-
-    for (INT I = 0; Candidates[I]; I++) {
-        struct limine_file *F = LimineFindModuleByString(Candidates[I]);
-        if (F) return F;
-        F = LimineFindModuleByPath(Candidates[I]);
-        if (F) return F;
-    }
-    return NULLPTR;
-}
+STATIC CONST CHAR GRootSetupLoginConf[] =
+    "# 2kOS login policy\n"
+    "#\n"
+    "# PasswordEcho — how password characters are shown:\n"
+    "#   no    nothing is echoed\n"
+    "#   *     each character is shown as '*'\n"
+    "#   yes   characters are shown as typed\n"
+    "#\n"
+    "PasswordEcho=no\n";
 
 /* Ensure <Parent>/<Name> exists as a directory.
  * On SUCCESS returns +1 reference in *Out. */
-STATIC INT RootSetupEnsureDir(VfsInode *Parent, const CHAR *Name,
+STATIC INT RootSetupEnsureDir(VfsInode *Parent, CONST CHAR *Name,
                               VfsInode **Out) {
     if (!Parent || !Name || !Out) return INCORRECT_VALUE;
 
@@ -919,222 +912,98 @@ STATIC INT RootSetupEnsureDir(VfsInode *Parent, const CHAR *Name,
 }
 
 /* Write <Data>/<Size> to <Dir>/<Path>. */
-STATIC INT RootSetupWriteFile(VfsInode *Dir, const CHAR *Path,
-                              const VOID *Data, UINT32 Size) {
+STATIC INT RootSetupWriteFileMode(VfsInode *Dir, CONST CHAR *Path,
+                                  CONST VOID *Data, UINT32 Size,
+                                  UINT32 Mode, UINT32 Uid, UINT32 Gid) {
     VfsFile *F = NULLPTR;
     INT Rc = VfsOpen(Dir, Path,
                      VFS_O_WRITE | VFS_O_CREAT | VFS_O_TRUNC, &F);
-    if (Rc != SUCCESS) {
-        StdErrPrintf("rootsetup: VfsOpen('%s') failed (%d)\n", Path, Rc);
-        return Rc;
-    }
+    if (Rc != SUCCESS) return Rc;
 
     UINT32 Written = 0;
     Rc = VfsWrite(F, Data, Size, &Written);
     VfsClose(F);
+    if (Rc != SUCCESS || Written != Size) return IO_ERROR;
 
-    if (Rc != SUCCESS || Written != Size) {
-        StdErrPrintf("rootsetup: VfsWrite('%s') failed (%d, %u/%u)\n",
-                     Path, Rc, Written, Size);
-        return IO_ERROR;
+    VfsInode *I = NULLPTR;
+    if (VfsWalk(Dir, Path, &I) == SUCCESS) {
+        VfsChmod(I, Mode);
+        VfsChown(I, Uid, Gid);
+        VfsInodeUnref(I);
     }
     return SUCCESS;
 }
 
-/* Recursively copy <SrcDir> into <DstDir>. <RelPrefix> is used only for
- * error messages (e.g. "bin/subdir"). */
-STATIC INT RootSetupCopyTree(VfsInode *SrcDir, VfsInode *DstDir,
-                             const CHAR *RelPrefix, UINT32 *Copied) {
-    if (!SrcDir || !DstDir) return INCORRECT_VALUE;
+/* Write <Data>/<Size> to <Dir>/<Path>. */
+STATIC INT RootSetupWriteFile(VfsInode *Dir, CONST CHAR *Path,
+                                  CONST VOID *Data, UINT32 Size) {
+    VfsFile *F = NULLPTR;
+    INT Rc = VfsOpen(Dir, Path,
+                     VFS_O_WRITE | VFS_O_CREAT | VFS_O_TRUNC, &F);
+    if (Rc != SUCCESS) return Rc;
 
-    UINT64 Pos = 0;
-    CHAR Name[NAME_MAX + 1];
-    UINT32 NameLen = 0;
-    UINT32 Type = 0;
+    UINT32 Written = 0;
+    Rc = VfsWrite(F, Data, Size, &Written);
+    VfsClose(F);
+    if (Rc != SUCCESS || Written != Size) return IO_ERROR;
 
-    while (VfsReadDir(SrcDir, &Pos, Name, &NameLen, &Type) == SUCCESS) {
-        if (NameLen == 0) continue;
-        if ((NameLen == 1 && Name[0] == '.') ||
-            (NameLen == 2 && Name[0] == '.' && Name[1] == '.'))
-            continue;
-
-        Name[NameLen] = '\0';
-
-        CHAR RelPath[ROOTSETUP_MAX_PATH];
-        if (RelPrefix && RelPrefix[0]) {
-            SnPrintf(RelPath, sizeof(RelPath), "%s/%s", RelPrefix, Name);
-        } else {
-            SnPrintf(RelPath, sizeof(RelPath), "%s", Name);
-        }
-
-        if (Type == FT_DIR) {
-            VfsInode *SubDst = NULLPTR;
-            INT Rc = RootSetupEnsureDir(DstDir, Name, &SubDst);
-            if (Rc != SUCCESS) {
-                StdErrPrintf("rootsetup: mkdir '%s' failed (%d)\n",
-                             RelPath, Rc);
-                return Rc;
-            }
-
-            VfsInode *SubSrc = NULLPTR;
-            Rc = VfsWalk(SrcDir, Name, &SubSrc);
-            if (Rc != SUCCESS) {
-                StdErrPrintf("rootsetup: walk '%s' failed (%d)\n",
-                             RelPath, Rc);
-                VfsInodeUnref(SubDst);
-                return Rc;
-            }
-
-            Rc = RootSetupCopyTree(SubSrc, SubDst, RelPath, Copied);
-            VfsInodeUnref(SubSrc);
-            VfsInodeUnref(SubDst);
-            if (Rc != SUCCESS) return Rc;
-
-        } else if (Type == FT_REG_FILE) {
-            VfsFile *Src = NULLPTR;
-            INT Rc = VfsOpen(SrcDir, Name, VFS_O_READ, &Src);
-            if (Rc != SUCCESS) {
-                StdErrPrintf("rootsetup: open '%s' failed (%d)\n",
-                             RelPath, Rc);
-                return Rc;
-            }
-
-            UINT64 Size = Src->FInode ? Src->FInode->ISize : 0;
-            if (Size == 0) {
-                VfsClose(Src);
-                Rc = RootSetupWriteFile(DstDir, Name, NULLPTR, 0);
-                if (Rc == SUCCESS) (*Copied)++;
-                continue;
-            }
-            if (Size > 64 * 1024 * 1024) {
-                VfsClose(Src);
-                StdErrPrintf("rootsetup: '%s' too large (%llu)\n",
-                             RelPath, Size);
-                return NO_MEMORY;
-            }
-
-            UINT8 *Buf = (UINT8 *)MemoryAllocate((USIZE)Size);
-            if (!Buf) {
-                VfsClose(Src);
-                return NO_MEMORY;
-            }
-
-            UINT32 Got = 0;
-            Rc = VfsRead(Src, Buf, (UINT32)Size, &Got);
-            VfsClose(Src);
-            if (Rc != SUCCESS || Got != Size) {
-                MemoryFree(Buf);
-                StdErrPrintf("rootsetup: read '%s' failed (%d, %u/%llu)\n",
-                             RelPath, Rc, Got, Size);
-                return IO_ERROR;
-            }
-
-            Rc = RootSetupWriteFile(DstDir, Name, Buf, (UINT32)Size);
-            MemoryFree(Buf);
-            if (Rc != SUCCESS) return Rc;
-            (*Copied)++;
-        }
+    VfsInode *I = NULLPTR;
+    if (VfsWalk(Dir, Path, &I) == SUCCESS) {
+        VfsInodeUnref(I);
     }
-
     return SUCCESS;
 }
 
-STATIC INT CmdDiskMgrRootSetup(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrRootSetup(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr rootsetup <volume>\n");
         StdErrPrintf("  <volume> = disk or partition (SATA0, SATA0:2, ...)\n");
-        StdErrPrintf("  Copies USER contents into /bin on that volume.\n");
-        StdErrPrintf("  Requires 'USER' to be registered (not nomountuser).\n");
+        StdErrPrintf("  Copies all Limine modules into /bin on that volume.\n");
         return -1;
     }
-
-    const CHAR *Name = ArgV[2];
-
+    CONST CHAR *Name = ArgV[2];
     Disk *D = NULLPTR;
     Partition *P = NULLPTR;
     if (CmdResolveVolume(Name, &D, &P) == 0) {
         StdErrPrintf("Volume not found: %s\n", Name);
         return -1;
     }
-
     if (!D->Write) {
         StdErrPrintf("%s is read-only\n", D->Name);
         return -1;
     }
-
     UINT64 StartLba    = P ? P->StartLba    : 0;
     UINT64 SectorCount = P ? P->SectorCount : D->SectorCount;
 
-    /* 1. USER must have been registered by MountUserIso.
-     *    If nomountuser was set, it is intentionally absent. */
-    Disk *UserDisk = DiskMgrFindDisk("USER");
-    if (!UserDisk) {
-        StdErrPrintf("rootsetup: 'USER' is not registered\n");
-        StdErrPrintf("rootsetup: did you boot with 'nomountuser'?\n");
-        return NOT_FOUND;
-    }
-    if (!UserDisk->Read) {
-        StdErrPrintf("rootsetup: 'USER' has no read handler\n");
-        return DEVICE_INVALID;
-    }
-
-    /* 2. Mount USER if needed. Never unmount it afterwards — USER is
-     *    a system-wide resource; rootsetup only borrows it. */
-    VfsInode *UserRoot = NULLPTR;
-    CHAR UserProbe[] = "USER::/";
-    if (VfsWalk(VfsRootInode, UserProbe, &UserRoot) != SUCCESS) {
-        INT Rc = VfsMountExNoCd("iso9660", UserDisk, 0, UserDisk->SectorCount,
-                            "USER", &UserRoot);
-        if (Rc != SUCCESS) {
-            StdErrPrintf("rootsetup: cannot mount USER (%d)\n", Rc);
-            return Rc;
-        }
-        /* Leave it mounted on purpose. */
-    }
-
-    /* 3. Mount the target volume — unless it is already mounted. */
-    const CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
+    /* Mount the target volume (or reuse if already mounted). */
+    CONST CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
     if (!FsName) {
         StdErrPrintf("rootsetup: cannot detect FS on %s at LBA %llu\n",
                      D->Name, StartLba);
-        VfsInodeUnref(UserRoot);
         return NOT_FOUND;
     }
-
     VfsInode *DstRoot = NULLPTR;
     BOOL WeMountedDst = FALSE;
-
     CHAR DstProbe[DRIVE_NAME_MAX + 4];
     SnPrintf(DstProbe, sizeof(DstProbe), "%s::/", D->Name);
-
     if (VfsWalk(VfsRootInode, DstProbe, &DstRoot) == SUCCESS) {
-    	StdOutPrintf("rootsetup: %s already mounted, reusing\n", D->Name);
+        StdOutPrintf("rootsetup: %s already mounted, reusing\n", D->Name);
     } else {
-    	if (!D->Read) {
+        if (!D->Read) {
             StdErrPrintf("rootsetup: %s has no Read handler\n", D->Name);
-            VfsInodeUnref(UserRoot);
-           return DEVICE_INVALID;
+            return DEVICE_INVALID;
         }
-
-    	const CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
-    	if (!FsName) {
-            StdErrPrintf("rootsetup: cannot detect FS on %s at LBA %llu\n",
-                     D->Name, StartLba);
-            VfsInodeUnref(UserRoot);
-            return NOT_FOUND;
-    	}
-
-    	INT Rc = VfsMountExNoCd(FsName, D, StartLba, SectorCount,
-                            NULLPTR, &DstRoot);
-    	if (Rc != SUCCESS) {
-            StdErrPrintf("rootsetup: VfsMountEx(%s) failed (%d)\n", FsName, Rc);
-            VfsInodeUnref(UserRoot);
+        INT Rc = VfsMountExNoCd(FsName, D, StartLba, SectorCount,
+                                NULLPTR, &DstRoot);
+        if (Rc != SUCCESS) {
+            StdErrPrintf("rootsetup: VfsMountEx(%s) failed (%d)\n",
+                         FsName, Rc);
             return Rc;
-    	}
-    	WeMountedDst = TRUE;
+        }
+        WeMountedDst = TRUE;
     }
 
-    /* 4. Create /bin on the target. */
+    /* Create /bin. */
     VfsInode *BinDir = NULLPTR;
     INT Rc = RootSetupEnsureDir(DstRoot, "bin", &BinDir);
     if (Rc != SUCCESS) {
@@ -1142,16 +1011,44 @@ STATIC INT CmdDiskMgrRootSetup(INT ArgC, const CHAR *ArgV[]) {
         goto done;
     }
 
-    /* 5. Copy USER -> /bin. */
+    /* Copy every Limine module into /bin.
+     * Module name = Mod->string (from limine.conf module_string),
+     * or basename of Mod->path, or "module_N". */
     UINT32 Copied = 0;
-    Rc = RootSetupCopyTree(UserRoot, BinDir, "", &Copied);
-    if (Rc != SUCCESS) {
-        StdErrPrintf("rootsetup: copy failed (%d)\n", Rc);
-    } else {
-        StdOutPrintf("rootsetup: %u file(s) copied to /bin\n", Copied);
-    }
+    UINT64 ModCount = LimineGetModuleCount();
+    for (UINT64 I = 0; I < ModCount; I++) {
+        struct limine_file *Mod = LimineGetModule(I);
+        if (!Mod || !Mod->address || Mod->size == 0) continue;
 
-     /* 6. Ensure /etc exists. */
+        CHAR FileName[NAME_MAX + 1];
+        if (Mod->string && Mod->string[0]) {
+            StrnCpy(FileName, Mod->string, sizeof(FileName) - 1);
+        } else if (Mod->path && Mod->path[0]) {
+            CONST CHAR *Base = Mod->path;
+            for (CONST CHAR *P2 = Mod->path; *P2; P2++) {
+                if (*P2 == '/' || *P2 == '\\') Base = P2 + 1;
+            }
+            StrnCpy(FileName, Base, sizeof(FileName) - 1);
+        } else {
+            SnPrintf(FileName, sizeof(FileName), "module_%llu", I);
+        }
+        FileName[sizeof(FileName) - 1] = '\0';
+
+        Rc = RootSetupWriteFile(BinDir, FileName,
+                                (CONST VOID *)Mod->address,
+                                (UINT32)Mod->size);
+        if (Rc == SUCCESS) {
+            StdOutPrintf("rootsetup: copied '%s' (%llu bytes)\n",
+                         FileName, Mod->size);
+            Copied++;
+        } else {
+            StdErrPrintf("rootsetup: failed to copy '%s' (%d)\n",
+                         FileName, Rc);
+        }
+    }
+    StdOutPrintf("rootsetup: %u module(s) copied to /bin\n", Copied);
+
+    /* Create /etc with default configs. */
     VfsInode *EtcDir = NULLPTR;
     Rc = RootSetupEnsureDir(DstRoot, "etc", &EtcDir);
     if (Rc != SUCCESS) {
@@ -1159,22 +1056,39 @@ STATIC INT CmdDiskMgrRootSetup(INT ArgC, const CHAR *ArgV[]) {
         goto done;
     }
 
-    /* 7. Write /etc/env.conf if it does not already exist. */
+    /* /etc/env.conf — only if it does not already exist. */
     {
-        VfsInode *ExistingEnv = NULLPTR;
-        if (VfsWalk(EtcDir, "env.conf", &ExistingEnv) == SUCCESS) {
-            VfsInodeUnref(ExistingEnv);
-            StdOutPrintf("rootsetup: /etc/env.conf already exists, left intact\n");
+        VfsInode *Existing = NULLPTR;
+        if (VfsWalk(EtcDir, "env.conf", &Existing) == SUCCESS) {
+            VfsInodeUnref(Existing);
+            StdOutPrintf("rootsetup: /etc/env.conf already exists\n");
         } else {
-            Rc = RootSetupWriteFile(EtcDir, "env.conf",
-                                    GRootSetupEnvConf,
-                                    (UINT32)StrLen(GRootSetupEnvConf));
-            if (Rc != SUCCESS) {
+            Rc = RootSetupWriteFileMode(EtcDir, "env.conf",
+                                        GRootSetupEnvConf,
+                                        (UINT32)StrLen(GRootSetupEnvConf),
+                                        0644, 0, 0);
+            if (Rc != SUCCESS)
                 StdErrPrintf("rootsetup: cannot write /etc/env.conf (%d)\n", Rc);
-                VfsInodeUnref(EtcDir);
-                goto done;
-            }
-            StdOutPrintf("rootsetup: /etc/env.conf created\n");
+            else
+                StdOutPrintf("rootsetup: /etc/env.conf created\n");
+        }
+    }
+
+    /* /etc/login.conf — only if it does not already exist. */
+    {
+        VfsInode *Existing = NULLPTR;
+        if (VfsWalk(EtcDir, "login.conf", &Existing) == SUCCESS) {
+            VfsInodeUnref(Existing);
+            StdOutPrintf("rootsetup: /etc/login.conf already exists\n");
+        } else {
+            Rc = RootSetupWriteFileMode(EtcDir, "login.conf",
+                                        GRootSetupLoginConf,
+                                        (UINT32)StrLen(GRootSetupLoginConf),
+                                        0644, 0, 0);
+            if (Rc != SUCCESS)
+                StdErrPrintf("rootsetup: cannot write /etc/login.conf (%d)\n", Rc);
+            else
+                StdOutPrintf("rootsetup: /etc/login.conf created\n");
         }
     }
 
@@ -1183,13 +1097,7 @@ STATIC INT CmdDiskMgrRootSetup(INT ArgC, const CHAR *ArgV[]) {
 done:
     if (BinDir) VfsInodeUnref(BinDir);
     VfsInodeUnref(DstRoot);
-
-    /* Only unmount the target if we mounted it. */
     if (WeMountedDst) VfsUnmountDrive(D->Name);
-
-    /* USER is intentionally left mounted. */
-    VfsInodeUnref(UserRoot);
-
     if (Rc == SUCCESS) {
         StdOutPrintf("rootsetup: done\n");
         return 0;
@@ -1199,8 +1107,8 @@ done:
 
 #define ROOT_UPDATE_CHUNK 4096
 
-STATIC INT RootUpdateFilesEqual(VfsInode *SrcDir, const CHAR *SrcName,
-                                 VfsInode *DstDir, const CHAR *DstName) {
+STATIC INT RootUpdateFilesEqual(VfsInode *SrcDir, CONST CHAR *SrcName,
+                                 VfsInode *DstDir, CONST CHAR *DstName) {
     VfsFile *A = NULLPTR;
     VfsFile *B = NULLPTR;
     INT Rc = -1;
@@ -1271,223 +1179,52 @@ out:
     return Rc;
 }
 
-STATIC INT RootUpdateCopyTree(VfsInode *SrcDir, VfsInode *DstDir,
-                              const CHAR *RelPrefix,
-                              UINT32 *Created, UINT32 *Updated,
-                              UINT32 *Skipped) {
-    if (!SrcDir || !DstDir) return INCORRECT_VALUE;
-
-    UINT64 Pos = 0;
-    CHAR Name[NAME_MAX + 1];
-    UINT32 NameLen = 0;
-    UINT32 Type = 0;
-
-    while (VfsReadDir(SrcDir, &Pos, Name, &NameLen, &Type) == SUCCESS) {
-        if (NameLen == 0) continue;
-        if ((NameLen == 1 && Name[0] == '.') ||
-            (NameLen == 2 && Name[0] == '.' && Name[1] == '.'))
-            continue;
-
-        Name[NameLen] = '\0';
-
-        CHAR RelPath[ROOTSETUP_MAX_PATH];
-        if (RelPrefix && RelPrefix[0]) {
-            SnPrintf(RelPath, sizeof(RelPath), "%s/%s", RelPrefix, Name);
-        } else {
-            SnPrintf(RelPath, sizeof(RelPath), "%s", Name);
-        }
-
-        if (Type == FT_DIR) {
-            VfsInode *SubDst = NULLPTR;
-            INT Rc = RootSetupEnsureDir(DstDir, Name, &SubDst);
-            if (Rc != SUCCESS) {
-                StdErrPrintf("updateroot: mkdir '%s' failed (%d)\n",
-                             RelPath, Rc);
-                return Rc;
-            }
-
-            VfsInode *SubSrc = NULLPTR;
-            Rc = VfsWalk(SrcDir, Name, &SubSrc);
-            if (Rc != SUCCESS) {
-                StdErrPrintf("updateroot: walk '%s' failed (%d)\n",
-                             RelPath, Rc);
-                VfsInodeUnref(SubDst);
-                return Rc;
-            }
-
-            Rc = RootUpdateCopyTree(SubSrc, SubDst, RelPath,
-                                    Created, Updated, Skipped);
-            VfsInodeUnref(SubSrc);
-            VfsInodeUnref(SubDst);
-            if (Rc != SUCCESS) return Rc;
-            continue;
-        }
-
-        if (Type != FT_REG_FILE) continue;
-
-        /* Is there a file with the same name in DstDir? */
-        VfsInode *DstFile = NULLPTR;
-        BOOL Exists = (VfsWalk(DstDir, Name, &DstFile) == SUCCESS);
-        if (Exists && DstFile->IMode != FT_REG_FILE) {
-            VfsInodeUnref(DstFile);
-            StdErrPrintf("updateroot: '%s' exists but is not a regular file\n",
-                         RelPath);
-            continue;
-        }
-        if (Exists) {
-            VfsInodeUnref(DstFile);
-        }
-
-        if (Exists) {
-            INT Eq = RootUpdateFilesEqual(SrcDir, Name, DstDir, Name);
-            if (Eq == 1) {
-                (*Skipped)++;
-                continue;   /* identical, nothing to do */
-            }
-            if (Eq < 0) {
-                StdErrPrintf("updateroot: cannot compare '%s', overwriting\n",
-                             RelPath);
-                /* Fall through to copy. */
-            }
-        }
-
-        /* Read source fully, then write to destination. We do this for
-         * both new files and changed files. */
-        VfsFile *Src = NULLPTR;
-        INT Rc = VfsOpen(SrcDir, Name, VFS_O_READ, &Src);
-        if (Rc != SUCCESS) {
-            StdErrPrintf("updateroot: open '%s' failed (%d)\n", RelPath, Rc);
-            return Rc;
-        }
-
-        UINT64 Size = Src->FInode ? Src->FInode->ISize : 0;
-        if (Size > 64 * 1024 * 1024) {
-            VfsClose(Src);
-            StdErrPrintf("updateroot: '%s' too large (%llu)\n",
-                         RelPath, Size);
-            return NO_MEMORY;
-        }
-
-        UINT8 *Buf = NULLPTR;
-        if (Size > 0) {
-            Buf = (UINT8 *)MemoryAllocate((USIZE)Size);
-            if (!Buf) {
-                VfsClose(Src);
-                return NO_MEMORY;
-            }
-            UINT32 Got = 0;
-            Rc = VfsRead(Src, Buf, (UINT32)Size, &Got);
-            VfsClose(Src);
-            if (Rc != SUCCESS || Got != Size) {
-                MemoryFree(Buf);
-                StdErrPrintf("updateroot: read '%s' failed (%d, %u/%llu)\n",
-                             RelPath, Rc, Got, Size);
-                return IO_ERROR;
-            }
-        } else {
-            VfsClose(Src);
-        }
-
-        Rc = RootSetupWriteFile(DstDir, Name, Buf, (UINT32)Size);
-        if (Buf) MemoryFree(Buf);
-        if (Rc != SUCCESS) {
-            StdErrPrintf("updateroot: write '%s' failed (%d)\n", RelPath, Rc);
-            return Rc;
-        }
-
-        if (Exists) (*Updated)++;
-        else        (*Created)++;
-    }
-
-    return SUCCESS;
-}
-
-STATIC INT CmdDiskMgrUpdateRoot(INT ArgC, const CHAR *ArgV[]) {
+STATIC INT CmdDiskMgrUpdateRoot(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 3) {
         StdErrPrintf("Usage: diskmgr updateroot <volume>\n");
-        StdErrPrintf("  <volume> = disk or partition (SATA0, SATA0:2, ...)\n");
-        StdErrPrintf("  Copies only new or changed files from USER into /bin.\n");
-        StdErrPrintf("  Files removed from USER are left in place.\n");
         return -1;
     }
-
-    const CHAR *Name = ArgV[2];
-
+    CONST CHAR *Name = ArgV[2];
     Disk *D = NULLPTR;
     Partition *P = NULLPTR;
     if (CmdResolveVolume(Name, &D, &P) == 0) {
         StdErrPrintf("Volume not found: %s\n", Name);
         return -1;
     }
-
     if (!D->Write) {
         StdErrPrintf("%s is read-only\n", D->Name);
         return -1;
     }
-
     UINT64 StartLba    = P ? P->StartLba    : 0;
     UINT64 SectorCount = P ? P->SectorCount : D->SectorCount;
 
-    /* 1. USER must be registered. */
-    Disk *UserDisk = DiskMgrFindDisk("USER");
-    if (!UserDisk) {
-        StdErrPrintf("updateroot: 'USER' is not registered\n");
-        StdErrPrintf("updateroot: did you boot with 'nomountuser'?\n");
-        return NOT_FOUND;
-    }
-    if (!UserDisk->Read) {
-        StdErrPrintf("updateroot: 'USER' has no read handler\n");
-        return DEVICE_INVALID;
-    }
-
-    /* 2. Mount USER if needed. Never unmount. */
-    VfsInode *UserRoot = NULLPTR;
-    CHAR UserProbe[] = "USER::/";
-    if (VfsWalk(VfsRootInode, UserProbe, &UserRoot) != SUCCESS) {
-        INT Rc = VfsMountExNoCd("iso9660", UserDisk, 0,
-                                UserDisk->SectorCount, "USER", &UserRoot);
-        if (Rc != SUCCESS) {
-            StdErrPrintf("updateroot: cannot mount USER (%d)\n", Rc);
-            return Rc;
-        }
-    }
-
-    /* 3. Mount target if needed. */
-    const CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
+    CONST CHAR *FsName = VfsDetectFilesystemAt(D, StartLba);
     if (!FsName) {
         StdErrPrintf("updateroot: cannot detect FS on %s at LBA %llu\n",
                      D->Name, StartLba);
-        VfsInodeUnref(UserRoot);
         return NOT_FOUND;
     }
-
     VfsInode *DstRoot = NULLPTR;
     BOOL WeMountedDst = FALSE;
-
     CHAR DstProbe[DRIVE_NAME_MAX + 4];
     SnPrintf(DstProbe, sizeof(DstProbe), "%s::/", D->Name);
-
     if (VfsWalk(VfsRootInode, DstProbe, &DstRoot) == SUCCESS) {
         StdOutPrintf("updateroot: %s already mounted, reusing\n", D->Name);
     } else {
         if (!D->Read) {
             StdErrPrintf("updateroot: %s has no Read handler\n", D->Name);
-            VfsInodeUnref(UserRoot);
             return DEVICE_INVALID;
         }
-
         INT Rc = VfsMountExNoCd(FsName, D, StartLba, SectorCount,
                                 NULLPTR, &DstRoot);
         if (Rc != SUCCESS) {
             StdErrPrintf("updateroot: VfsMountEx(%s) failed (%d)\n",
                          FsName, Rc);
-            VfsInodeUnref(UserRoot);
             return Rc;
         }
         WeMountedDst = TRUE;
     }
 
-    /* 4. Ensure /bin exists. */
     VfsInode *BinDir = NULLPTR;
     INT Rc = RootSetupEnsureDir(DstRoot, "bin", &BinDir);
     if (Rc != SUCCESS) {
@@ -1495,34 +1232,77 @@ STATIC INT CmdDiskMgrUpdateRoot(INT ArgC, const CHAR *ArgV[]) {
         goto done;
     }
 
-    /* 5. Walk USER, copy only new or changed files into /bin. */
-    UINT32 Created = 0;
-    UINT32 Updated = 0;
-    UINT32 Skipped = 0;
+    /* For each Limine module: check if /bin/<name> already exists
+     * with the same content. If not — write it. */
+    UINT32 Created = 0, Updated = 0, Skipped = 0;
+    UINT64 ModCount = LimineGetModuleCount();
+    for (UINT64 I = 0; I < ModCount; I++) {
+        struct limine_file *Mod = LimineGetModule(I);
+        if (!Mod || !Mod->address || Mod->size == 0) continue;
 
-    Rc = RootUpdateCopyTree(UserRoot, BinDir, "",
-                            &Created, &Updated, &Skipped);
-    if (Rc != SUCCESS) {
-        StdErrPrintf("updateroot: copy failed (%d)\n", Rc);
-        goto done;
+        CHAR FileName[NAME_MAX + 1];
+        if (Mod->string && Mod->string[0])
+            StrnCpy(FileName, Mod->string, sizeof(FileName) - 1);
+        else if (Mod->path && Mod->path[0]) {
+            CONST CHAR *Base = Mod->path;
+            for (CONST CHAR *P2 = Mod->path; *P2; P2++)
+                if (*P2 == '/' || *P2 == '\\') Base = P2 + 1;
+            StrnCpy(FileName, Base, sizeof(FileName) - 1);
+        } else
+            SnPrintf(FileName, sizeof(FileName), "module_%llu", I);
+        FileName[sizeof(FileName) - 1] = '\0';
+
+        /* Check existing file. */
+        VfsInode *Existing = NULLPTR;
+        BOOL Exists = (VfsWalk(BinDir, FileName, &Existing) == SUCCESS);
+        if (Exists && Existing->IMode == FT_REG_FILE &&
+            Existing->ISize == (UINT64)Mod->size) {
+            /* Compare content. */
+            VfsFile *F = NULLPTR;
+            if (VfsOpen(BinDir, FileName, VFS_O_READ, &F) == SUCCESS) {
+                UINT8 *Buf = MemoryAllocate((USIZE)Mod->size);
+                if (Buf) {
+                    UINT32 Got = 0;
+                    VfsRead(F, Buf, (UINT32)Mod->size, &Got);
+                    if (Got == Mod->size &&
+                        MemCmp(Buf, Mod->address, Mod->size) == 0) {
+                        Skipped++;
+                    } else {
+                        VfsClose(F);
+                        VfsInodeUnref(Existing);
+                        Existing = NULLPTR;
+                        Rc = RootSetupWriteFile(BinDir, FileName,
+                                                Mod->address,
+                                                (UINT32)Mod->size);
+                        if (Rc == SUCCESS) Updated++;
+                        MemoryFree(Buf);
+                        continue;
+                    }
+                    MemoryFree(Buf);
+                }
+                VfsClose(F);
+            }
+            VfsInodeUnref(Existing);
+            continue;
+        }
+        if (Exists) VfsInodeUnref(Existing);
+
+        /* File missing or size differs — write. */
+        Rc = RootSetupWriteFile(BinDir, FileName,
+                                (CONST VOID *)Mod->address,
+                                (UINT32)Mod->size);
+        if (Rc == SUCCESS) {
+            if (Exists) Updated++; else Created++;
+        }
     }
-
     StdOutPrintf("updateroot: %u created, %u updated, %u unchanged\n",
-                  Created, Updated, Skipped);
+                 Created, Updated, Skipped);
 
 done:
     if (BinDir) VfsInodeUnref(BinDir);
     VfsInodeUnref(DstRoot);
-
     if (WeMountedDst) VfsUnmountDrive(D->Name);
-
-    VfsInodeUnref(UserRoot);
-
-    if (Rc == SUCCESS) {
-        StdOutPrintf("updateroot: done\n");
-        return 0;
-    }
-    return -1;
+    return (Rc == SUCCESS) ? 0 : -1;
 }
 
 /* ============================================================================
@@ -1564,8 +1344,8 @@ STATIC VOID CmdDiskMgrHelp(VOID) {
     StdOutPrintf("  NTFS FAT32 FAT16 Linux EXT4 EFI SWAP\n");
     StdOutPrintf("\n");
     StdOutPrintf("Schemes:\n");
-    StdOutPrintf("  MBR  — legacy, max 4 primary, 2 TB max\n");
-    StdOutPrintf("  GPT  — modern, 128 partitions, > 2 TB, labels, GUIDs\n");
+    StdOutPrintf("  MBR  - legacy, max 4 primary, 2 TB max\n");
+    StdOutPrintf("  GPT  - modern, 128 partitions, > 2 TB, labels, GUIDs\n");
     StdOutPrintf("\n");
 }
 
@@ -1573,7 +1353,7 @@ STATIC VOID CmdDiskMgrHelp(VOID) {
  * Handler
  * ============================================================================ */
 
-INT CmdDiskMgrHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdDiskMgrHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         CmdDiskMgrHelp();
         return 0;

@@ -79,7 +79,7 @@ typedef struct ATTRIBUTE(packed) IpV4Header {
  * ============================================================================
  */
 
-UINT32 IpV4PTon(const CHAR *Str);                 /* "10.0.2.15" -> 0x0A00020F */
+UINT32 IpV4PTon(CONST CHAR *Str);                 /* "10.0.2.15" -> 0x0A00020F */
 VOID   IpV4NTop(UINT32 Addr, CHAR *Buf, UINT32 Size);
 
 BOOL IpV4AddrIsMulticast(UINT32 Addr);

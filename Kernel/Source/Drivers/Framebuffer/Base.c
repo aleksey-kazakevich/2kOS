@@ -109,7 +109,7 @@ STATIC VOID BackBufferFillRect(INT32 X, INT32 Y, UINT32 W, UINT32 H,
 }
 
 STATIC VOID BackBufferBlitArgb(INT32 X, INT32 Y, UINT32 W, UINT32 H,
-                               const UINT32 *Src) {
+                               CONST UINT32 *Src) {
     UINT8  Bpp   = GFramebuffer.BytesPerPixel;
     UINT8 *Base  = (UINT8 *)GFramebuffer.BackBuffer;
     UINT32 Pitch = GFramebuffer.Pitch;
@@ -118,7 +118,7 @@ STATIC VOID BackBufferBlitArgb(INT32 X, INT32 Y, UINT32 W, UINT32 H,
         for (UINT32 I = 0; I < H; I++) {
             UINT32 *Dst = (UINT32 *)(Base + (USIZE)(Y + (INT32)I) * Pitch
                                           + (USIZE)X * 4);
-            const UINT32 *S = Src + (USIZE)I * W;
+            CONST UINT32 *S = Src + (USIZE)I * W;
             for (UINT32 J = 0; J < W; J++) {
                 UINT32 Px = S[J];
                 if (Px & 0xFF000000u) {
@@ -133,7 +133,7 @@ STATIC VOID BackBufferBlitArgb(INT32 X, INT32 Y, UINT32 W, UINT32 H,
         for (UINT32 I = 0; I < H; I++) {
             UINT8 *Dst = Base + (USIZE)(Y + (INT32)I) * Pitch
                               + (USIZE)X * 3;
-            const UINT32 *S = Src + (USIZE)I * W;
+            CONST UINT32 *S = Src + (USIZE)I * W;
             for (UINT32 J = 0; J < W; J++) {
                 UINT32 Px = S[J];
                 if (!(Px & 0xFF000000u)) {
@@ -153,7 +153,7 @@ STATIC VOID BackBufferBlitArgb(INT32 X, INT32 Y, UINT32 W, UINT32 H,
         for (UINT32 I = 0; I < H; I++) {
             UINT16 *Dst = (UINT16 *)(Base + (USIZE)(Y + (INT32)I) * Pitch
                                            + (USIZE)X * 2);
-            const UINT32 *S = Src + (USIZE)I * W;
+            CONST UINT32 *S = Src + (USIZE)I * W;
             for (UINT32 J = 0; J < W; J++) {
                 UINT32 Px = S[J];
                 if (Px & 0xFF000000u) {
@@ -179,7 +179,7 @@ INT FramebufferFillRectRaw(INT32 X, INT32 Y, UINT32 W, UINT32 H, UINT32 Argb) {
     return SUCCESS;
 }
 
-INT FramebufferBlitRaw(INT32 X, INT32 Y, UINT32 W, UINT32 H, const UINT32 *Src) {
+INT FramebufferBlitRaw(INT32 X, INT32 Y, UINT32 W, UINT32 H, CONST UINT32 *Src) {
     if (!GFramebuffer.Initialized || !GFramebuffer.BackBuffer || !Src)
         return DEVICE_INVALID;
     if (!ClipRect(&X, &Y, &W, &H)) return SUCCESS;
@@ -371,7 +371,7 @@ FramebufferColor FramebufferHex(UINT32 Hex) {
  * SysDevice
  * ============================================================================ */
 
-STATIC const CHAR *FramebufferFormatToString(FramebufferPixelFormat Format) {
+STATIC CONST CHAR *FramebufferFormatToString(FramebufferPixelFormat Format) {
     switch (Format) {
     case FB_FORMAT_RGB888: return "RGB888";
     case FB_FORMAT_BGR888: return "BGR888";

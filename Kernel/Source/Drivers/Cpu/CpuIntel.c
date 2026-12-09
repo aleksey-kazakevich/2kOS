@@ -53,8 +53,8 @@ STATIC VOID ReadBrand(CHAR *Out, UINT32 OutSize) {
 }
 
 // Extracts "i7-9750H" from "Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz"
-STATIC VOID ExtractShortName(const CHAR *Brand, CHAR *Out, UINT32 OutSize) {
-    STATIC const CHAR *Prefixes[] = {
+STATIC VOID ExtractShortName(CONST CHAR *Brand, CHAR *Out, UINT32 OutSize) {
+    STATIC CONST CHAR *Prefixes[] = {
         "i9-", "i7-", "i5-", "i3-",
         "E7-", "E5-", "E3-",
         "Platinum", "Gold", "Silver", "Bronze",
@@ -63,7 +63,7 @@ STATIC VOID ExtractShortName(const CHAR *Brand, CHAR *Out, UINT32 OutSize) {
     };
 
     for (INT P = 0; Prefixes[P]; P++) {
-        const CHAR *Hit = StrStr(Brand, Prefixes[P]);
+        CONST CHAR *Hit = StrStr(Brand, Prefixes[P]);
         if (!Hit) continue;
 
         INT Pos = 0;
@@ -76,7 +76,7 @@ STATIC VOID ExtractShortName(const CHAR *Brand, CHAR *Out, UINT32 OutSize) {
         }
 
         // We check "v2"/"v3"/"v4" after the space
-        const CHAR *P2 = Hit + Pos;
+        CONST CHAR *P2 = Hit + Pos;
         while (*P2 == ' ') P2++;
         if (P2[0] == 'v' && P2[1] >= '0' && P2[1] <= '9') {
             Out[Pos++] = 'v';
@@ -279,7 +279,7 @@ STATIC INT IntelInit(CpuInfo *Info) {
     RETURN(SUCCESS);
 }
 
-STATIC UINT32 IntelGetFrequencyKhz(const CpuInfo *Info) {
+STATIC UINT32 IntelGetFrequencyKhz(CONST CpuInfo *Info) {
     (VOID)Info;
     UINT64 Msr = ReadMSR(MSR_IA32_PERF_STATUS);
     UINT32 Multiplier = (UINT32)((Msr >> 8) & 0xFF);
@@ -290,7 +290,7 @@ STATIC UINT32 IntelGetFrequencyKhz(const CpuInfo *Info) {
     return Multiplier * GIntel.BusFreqMhz * 1000;
 }
 
-STATIC UINT32 IntelGetTemperatureC(const CpuInfo *Info) {
+STATIC UINT32 IntelGetTemperatureC(CONST CpuInfo *Info) {
     (VOID)Info;
     UINT64 Msr = ReadMSR(MSR_IA32_THERM_STATUS);
     if (!(Msr & (1ULL << 31))) return 0;
@@ -305,16 +305,16 @@ STATIC UINT32 IntelGetTemperatureC(const CpuInfo *Info) {
     return TjMax - Reading;
 }
 
-STATIC UINT32 IntelGetTdpWatts(const CpuInfo *Info) {
+STATIC UINT32 IntelGetTdpWatts(CONST CpuInfo *Info) {
     (VOID)Info;
     return GIntel.TdpWatts;
 }
 
-STATIC BOOL IntelHasVmx(const CpuInfo *Info) {
+STATIC BOOL IntelHasVmx(CONST CpuInfo *Info) {
     return (Info->Features.Ecx & CPUID_FEAT_ECX_VMX) != 0;
 }
 
-STATIC BOOL IntelHasTurboBoost(const CpuInfo *Info) {
+STATIC BOOL IntelHasTurboBoost(CONST CpuInfo *Info) {
     (VOID)Info;
     UINT32 MaxLeaf, Eax, Ebx, Ecx, Edx;
     CpuidLeaf(0, 0, &MaxLeaf, &Ebx, &Ecx, &Edx);
@@ -327,7 +327,7 @@ STATIC BOOL IntelHasTurboBoost(const CpuInfo *Info) {
 // Entry point
 // ============================================================================
 
-STATIC const CpuBackend GIntelBackend = {
+STATIC CONST CpuBackend GIntelBackend = {
     .VendorString    = "GenuineIntel",
     .Init            = IntelInit,
     .GetFrequencyKhz = IntelGetFrequencyKhz,
@@ -337,6 +337,6 @@ STATIC const CpuBackend GIntelBackend = {
     .HasTurboBoost   = IntelHasTurboBoost,
 };
 
-const CpuBackend *CpuIntelBackend(VOID) {
+CONST CpuBackend *CpuIntelBackend(VOID) {
     return &GIntelBackend;
 }

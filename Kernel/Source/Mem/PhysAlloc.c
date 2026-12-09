@@ -60,6 +60,28 @@ STATIC UINT64 FindBitmapMemory(struct limine_memmap_entry **Entries,
     return BestAddr;
 }
 
+STATIC UINT64 FindRefCountsMemory(struct limine_memmap_entry **Entries,
+                                   UINT64 EntryCount, UINT64 NeededBytes,
+                                   UINT64 BitmapStart, UINT64 BitmapEnd) {
+    for (UINT64 I = 0; I < EntryCount; I++) {
+        struct limine_memmap_entry *Entry = Entries[I];
+        if (Entry->type != LIMINE_MEMMAP_USABLE) continue;
+
+        UINT64 Start = (Entry->base + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+        UINT64 End = (Entry->base + Entry->length) & ~(PAGE_SIZE - 1);
+
+        /* Skip the region already used for the bitmap. */
+        if (Start < BitmapEnd && End > BitmapStart) {
+            if (Start + NeededBytes <= BitmapStart) {
+                return Start;
+            }
+            Start = BitmapEnd;
+        }
+        if (Start + NeededBytes <= End) return Start;
+    }
+    return 0;
+}
+
 // ============================================================================
 // INIT — does not take the lock, called once at startup
 // ============================================================================
@@ -125,6 +147,27 @@ VOID PhysAllocInit(PhysAlloc *PhysAllocator) {
     MemSet(PhysAllocator->Bitmap, 0, PhysAllocBitmapSize);
     MemSet(PhysAllocator->Bitmap, 0xFF, PhysAllocBitmapSize);
     PhysAllocator->UsedPages = PhysAllocator->TotalPages;
+	
+    UINT64 RefCountsSize = (UINT64)PhysAllocator->TotalPages * sizeof(UINT16);
+    UINT64 RefCountsPhys = FindRefCountsMemory(Entries, EntryCount,
+                                                RefCountsSize,
+                                                BitmapPhysAddr, BitmapEnd);
+    if (RefCountsPhys) {
+        PhysAllocator->RefCounts = (UINT16 *)(RefCountsPhys + HhdmOffset);
+        MemSet(PhysAllocator->RefCounts, 0, (USIZE)RefCountsSize);
+
+        UINT64 RefEnd = (RefCountsPhys + RefCountsSize + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+        for (UINT64 A = RefCountsPhys; A < RefEnd; A += PAGE_SIZE) {
+            UINT32 PageIdx = (A - PhysAllocator->BaseAddr) / PAGE_SIZE;
+            if (PageIdx >= PhysAllocator->TotalPages) break;
+            UINT32 ByteIdx = PageIdx / 8;
+            UINT32 Bit = PageIdx % 8;
+            if (!(PhysAllocator->Bitmap[ByteIdx] & (1 << Bit))) {
+                PhysAllocator->Bitmap[ByteIdx] |= (1 << Bit);
+                PhysAllocator->UsedPages++;
+            }
+        }
+    }
 
     // Free the USABLE memory (except the bitmap)
     for (UINT64 I = 0; I < EntryCount; I++) {
@@ -217,13 +260,11 @@ STATIC VOID PhysAllocMarkRangeLocked(PhysAlloc *P, UINT32 StartPage,
         if (Used) {
             if (!(P->Bitmap[ByteIdx] & (1 << Bit))) {
                 P->Bitmap[ByteIdx] |= (1 << Bit);
+				if (P->RefCounts) P->RefCounts[PageIdx] = 1;
                 P->UsedPages++;
             }
         } else {
-            if (P->Bitmap[ByteIdx] & (1 << Bit)) {
-                P->Bitmap[ByteIdx] &= ~(1 << Bit);
-                P->UsedPages--;
-            }
+            PhysAllocFreePageLocked(P, (VOID *)(P->BaseAddr + (UINT64)PageIdx * PAGE_SIZE));
         }
     }
 }
@@ -308,6 +349,7 @@ STATIC VOID *PhysAllocAllocatePageLocked(PhysAlloc *P) {
             P->Bitmap[ByteIdx] = 0x01;
             UINT32 PageIdx = ByteIdx * 8;
             if (PageIdx < P->TotalPages) {
+				if (P->RefCounts) P->RefCounts[PageIdx] = 1;
                 P->UsedPages++;
                 return (VOID *)(P->BaseAddr + (UINT64)PageIdx * PAGE_SIZE);
             }
@@ -318,11 +360,12 @@ STATIC VOID *PhysAllocAllocatePageLocked(PhysAlloc *P) {
                 if (!(P->Bitmap[ByteIdx] & (1 << Bit))) {
                     P->Bitmap[ByteIdx] |= (1 << Bit);
                     UINT32 PageIdx = ByteIdx * 8 + Bit;
-                    if (PageIdx < P->TotalPages) {
-                        P->UsedPages++;
-                        return (VOID *)(P->BaseAddr + (UINT64)PageIdx * PAGE_SIZE);
-                    }
-                }
+					if (PageIdx < P->TotalPages) {
+						if (P->RefCounts) P->RefCounts[PageIdx] = 1;
+						P->UsedPages++;
+						return (VOID *)(P->BaseAddr + (UINT64)PageIdx * PAGE_SIZE);
+					}
+				}
             }
         }
     }
@@ -338,6 +381,12 @@ STATIC VOID PhysAllocFreePageLocked(PhysAlloc *P, VOID *Addr) {
     UINT32 PageIdx = (PageAddr - P->BaseAddr) / PAGE_SIZE;
     if (PageIdx >= P->TotalPages) return;
 
+    /* COW: only drop the refcount; free when it hits 0. */
+    if (P->RefCounts && P->RefCounts[PageIdx] > 1) {
+        P->RefCounts[PageIdx]--;
+        return;
+    }
+
     UINT32 ByteIdx = PageIdx / 8;
     UINT32 Bit = PageIdx % 8;
 
@@ -345,6 +394,30 @@ STATIC VOID PhysAllocFreePageLocked(PhysAlloc *P, VOID *Addr) {
         P->Bitmap[ByteIdx] &= ~(1 << Bit);
         P->UsedPages--;
     }
+    if (P->RefCounts) P->RefCounts[PageIdx] = 0;
+}
+
+VOID PhysAllocPageRef(PhysAlloc *P, VOID *Addr) {
+    if (!P || !P->RefCounts || !Addr) return;
+
+    UINT64 PageAddr = (UINT64)Addr & ~(PAGE_SIZE - 1);
+    if (PageAddr < P->BaseAddr) return;
+
+    UINT32 PageIdx = (PageAddr - P->BaseAddr) / PAGE_SIZE;
+    if (PageIdx >= P->TotalPages) return;
+
+    UINTPTR F = SpinLockAcquireIrq(&P->Lock);
+    if (P->RefCounts[PageIdx] < 0xFFFE) P->RefCounts[PageIdx]++;
+    SpinLockReleaseIrq(&P->Lock, F);
+}
+
+UINT16 PhysAllocPageRefCount(PhysAlloc *P, VOID *Addr) {
+    if (!P || !P->RefCounts || !Addr) return 0;
+    UINT64 PageAddr = (UINT64)Addr & ~(PAGE_SIZE - 1);
+    if (PageAddr < P->BaseAddr) return 0;
+    UINT32 PageIdx = (PageAddr - P->BaseAddr) / PAGE_SIZE;
+    if (PageIdx >= P->TotalPages) return 0;
+    return P->RefCounts[PageIdx];
 }
 
 STATIC VOID *PhysAllocAllocateRangeLocked(PhysAlloc *P, UINT32 PageCount) {
@@ -363,14 +436,9 @@ STATIC VOID *PhysAllocAllocateRangeLocked(PhysAlloc *P, UINT32 PageCount) {
 
 STATIC VOID PhysAllocFreeRangeLocked(PhysAlloc *P, VOID *Addr, UINT32 PageCount) {
     if (!P || !Addr || PageCount == 0) return;
-
-    UINT64 PageAddr = (UINT64)Addr & ~(PAGE_SIZE - 1);
-    if (PageAddr < P->BaseAddr) return;
-
-    UINT32 StartPage = (PageAddr - P->BaseAddr) / PAGE_SIZE;
-    if (StartPage >= P->TotalPages) return;
-
-    PhysAllocMarkRangeLocked(P, StartPage, PageCount, FALSE);
+    for (UINT32 I = 0; I < PageCount; I++) {
+        PhysAllocFreePageLocked(P, (VOID *)((UINT8 *)Addr + I * PAGE_SIZE));
+    }
 }
 
 STATIC VOID *PhysAllocAllocatePageBelowLocked(PhysAlloc *P, UINT64 PhysLimit) {
@@ -640,4 +708,19 @@ UINT64 PhysAllocAllocateAligned(UINT32 Pages, USIZE Align, VOID **VirtOut) {
 
 PhysAlloc* PhysAllocGet(VOID) {
     return &GPhysAllocator;
+}
+
+VOID PhysAllocPageUnref(PhysAlloc *P, VOID *Addr) {
+    if (!P || !Addr) return;
+    
+    UINT64 PhysAddr = (UINT64)Addr; 
+    
+    UINT64 PageIdx = (PhysAddr - P->BaseAddr) / PAGE_SIZE;
+    if (PageIdx >= P->TotalPages) return;
+    
+    UINT16 OldCount = __sync_fetch_and_sub(&P->RefCounts[PageIdx], 1);
+    
+    if (OldCount == 1) {
+        PhysAllocFreePage(P, (VOID*)PhysAddr);
+    }
 }

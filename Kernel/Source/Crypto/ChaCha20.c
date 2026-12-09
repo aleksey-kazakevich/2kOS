@@ -10,8 +10,8 @@
     C += D; B ^= C; B = CRYPTO_ROTL32(B, 7)
 
 // Initialization of state
-VOID ChaCha20Init(ChaCha20Ctx *Ctx, const UINT8 Key[32], const UINT8 Iv[12]) {
-    const UINT32 Constants[4] = {
+VOID ChaCha20Init(ChaCha20Ctx *Ctx, CONST UINT8 Key[32], CONST UINT8 Iv[12]) {
+    CONST UINT32 Constants[4] = {
         0x61707865, 0x3320646e, 0x79622d32, 0x6b206574
     };
     
@@ -92,11 +92,11 @@ VOID ChaCha20Xor(ChaCha20Ctx *Ctx, UINT8 *Data, UINT32 Len) {
     }
 }
 
-VOID ChaCha20Encrypt(ChaCha20Ctx *Ctx, const UINT8 *Src, UINT8 *Dst, UINT32 Len) {
+VOID ChaCha20Encrypt(ChaCha20Ctx *Ctx, CONST UINT8 *Src, UINT8 *Dst, UINT32 Len) {
     MemCpy(Dst, Src, Len);
     ChaCha20Xor(Ctx, Dst, Len);
 }
 
-VOID ChaCha20Decrypt(ChaCha20Ctx *Ctx, const UINT8 *Src, UINT8 *Dst, UINT32 Len) {
+VOID ChaCha20Decrypt(ChaCha20Ctx *Ctx, CONST UINT8 *Src, UINT8 *Dst, UINT32 Len) {
     ChaCha20Encrypt(Ctx, Src, Dst, Len);
 }

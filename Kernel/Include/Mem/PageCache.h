@@ -45,8 +45,8 @@ typedef struct PCachePage {
 
     UINT8     Data[PCACHE_PAGE_SIZE];
 
-    volatile UINT32 RefCount;
-    volatile UINT32 Flags;
+    VOLATILE UINT32 RefCount;
+    VOLATILE UINT32 Flags;
 
     UINT64    LastAccess;   // Ticks of the last access
 
@@ -64,16 +64,16 @@ typedef struct {
     UINT32      DirtyCount;
 
     // Statistics
-    volatile UINT64 HitCount;
-    volatile UINT64 MissCount;
-    volatile UINT64 EvictCount;
-    volatile UINT64 WritebackCount;
-    volatile UINT64 ReadCount;
-    volatile UINT64 WriteCount;
+    VOLATILE UINT64 HitCount;
+    VOLATILE UINT64 MissCount;
+    VOLATILE UINT64 EvictCount;
+    VOLATILE UINT64 WritebackCount;
+    VOLATILE UINT64 ReadCount;
+    VOLATILE UINT64 WriteCount;
 
     // Background writeback
-    volatile BOOL  WritebackRunning;
-    volatile BOOL  Initialized;
+    VOLATILE BOOL  WritebackRunning;
+    VOLATILE BOOL  Initialized;
     INT            WritebackPid;
 } PCache;
 
@@ -88,7 +88,7 @@ VOID PCacheSetSize(UINT32 MaxPages);
 UINT32 PCacheGetSize(VOID);
 
 INT PCacheRead(Disk *Disk, UINT64 Lba, UINT32 Count, VOID *Buf);
-INT PCacheWrite(Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buf);
+INT PCacheWrite(Disk *Disk, UINT64 Lba, UINT32 Count, CONST VOID *Buf);
 
 INT PCacheFlush(Disk *Disk);
 INT PCacheFlushAll(VOID);

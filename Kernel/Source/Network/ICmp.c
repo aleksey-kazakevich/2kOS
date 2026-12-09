@@ -40,7 +40,7 @@ STATIC BOOL         GICmpInitialized = FALSE;
  * ============================================================================
  */
 
-const CHAR *ICmpTypeString(UINT8 Type) {
+CONST CHAR *ICmpTypeString(UINT8 Type) {
     switch (Type) {
         case ICMP_TYPE_ECHO_REPLY:      return "Echo Reply";
         case ICMP_TYPE_DEST_UNREACH:    return "Destination Unreachable";
@@ -55,7 +55,7 @@ const CHAR *ICmpTypeString(UINT8 Type) {
     }
 }
 
-const CHAR *ICmpCodeString(UINT8 Type, UINT8 Code) {
+CONST CHAR *ICmpCodeString(UINT8 Type, UINT8 Code) {
     if (Type == ICMP_TYPE_DEST_UNREACH) {
         switch (Code) {
             case ICMP_CODE_NET_UNREACH:   return "Network Unreachable";

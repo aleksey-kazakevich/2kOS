@@ -138,7 +138,7 @@ typedef struct Disk {
 
     /* --- Driver functions --- */
     INT (*Read)(struct Disk *Disk, UINT64 Lba, UINT32 Count, VOID *Buffer);
-    INT (*Write)(struct Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buffer);
+    INT (*Write)(struct Disk *Disk, UINT64 Lba, UINT32 Count, CONST VOID *Buffer);
     INT (*Flush)(struct Disk *Disk);
     VOID (*Destroy)(struct Disk *Disk);
 
@@ -158,8 +158,8 @@ INT DiskMgrUnregisterDisk(Disk *Disk);
 
 /* ============================================================================ Search ============================================================================ */
 
-Disk* DiskMgrFindDisk(const CHAR *Name);
-Partition* DiskMgrFindPartition(const CHAR *Name);
+Disk* DiskMgrFindDisk(CONST CHAR *Name);
+Partition* DiskMgrFindPartition(CONST CHAR *Name);
 
 /* ============================================================================ Disk list ============================================================================ */
 
@@ -172,7 +172,7 @@ Disk* DiskMgrGetNext(Disk *Prev);
 
 UINT32 DiskMgrGetPartitionCount(Disk *Disk);
 Partition* DiskMgrGetPartition(Disk *Disk, UINT32 Index);
-Partition* DiskMgrGetPartitionByName(Disk *Disk, const CHAR *Name);
+Partition* DiskMgrGetPartitionByName(Disk *Disk, CONST CHAR *Name);
 
 UINT32 DiskMgrGetLogicalCount(Disk *Disk);
 Partition* DiskMgrGetLogical(Disk *Disk, UINT32 Index);
@@ -180,12 +180,12 @@ Partition* DiskMgrGetLogical(Disk *Disk, UINT32 Index);
 /* ============================================================================ Read / write ============================================================================ */
 
 INT PartitionRead(Partition *Part, UINT64 Offset, UINT32 Count, VOID *Buffer);
-INT PartitionWrite(Partition *Part, UINT64 Offset, UINT32 Count, const VOID *Buffer);
+INT PartitionWrite(Partition *Part, UINT64 Offset, UINT32 Count, CONST VOID *Buffer);
 INT PartitionFlush(Partition *Part);
 UINT64 PartitionGetSize(Partition *Part);
 
-INT DiskMgrRead(const CHAR *Name, UINT64 Lba, UINT32 Count, VOID *Buffer);
-INT DiskMgrWrite(const CHAR *Name, UINT64 Lba, UINT32 Count, const VOID *Buffer);
+INT DiskMgrRead(CONST CHAR *Name, UINT64 Lba, UINT32 Count, VOID *Buffer);
+INT DiskMgrWrite(CONST CHAR *Name, UINT64 Lba, UINT32 Count, CONST VOID *Buffer);
 
 /* ============================================================================ Partition scan ============================================================================ */
 
@@ -209,7 +209,7 @@ INT PartitionDeleteMBR(Disk *Disk, UINT32 PartitionIndex);
    Label — UTF-8, up to 35 characters (cut off).
  */
 INT PartitionCreateGPT(Disk *Disk, UINT64 StartLba, UINT64 SectorCount,
-                       PartitionType Type, const CHAR *Label);
+                       PartitionType Type, CONST CHAR *Label);
 
 /* Delete the GPT partition by 1-based index (internal Partition->Index). */
 INT PartitionDeleteGPT(Disk *Disk, UINT32 PartitionIndex);
@@ -223,10 +223,10 @@ INT MbrInitDisk(Disk *Disk);
 
 /* ============================================================================ Utility ============================================================================ */
 
-const CHAR* DiskTypeToString(DiskType Type);
-const CHAR* PartitionTypeToString(PartitionType Type);
-const CHAR* PartitionIdToString(UINT8 Id);
-const CHAR* DiskPartSchemeToString(DiskPartScheme Scheme);
+CONST CHAR* DiskTypeToString(DiskType Type);
+CONST CHAR* PartitionTypeToString(PartitionType Type);
+CONST CHAR* PartitionIdToString(UINT8 Id);
+CONST CHAR* DiskPartSchemeToString(DiskPartScheme Scheme);
 
 VOID DiskMakeName(Disk *Disk);
 
@@ -238,8 +238,8 @@ SysDevice *DiskMgrGetSysDevice(VOID);
 /* ============================================================================ DiskCfg ============================================================================ */
 
 /* In-memory parsing/serialization (without I/O) */
-INT  DiskCfgParse(const CHAR *Buf, USIZE Len, DiskCfg *Out);
-INT  DiskCfgSerialize(const DiskCfg *Cfg, CHAR *Buf, USIZE BufSize);
+INT  DiskCfgParse(CONST CHAR *Buf, USIZE Len, DiskCfg *Out);
+INT  DiskCfgSerialize(CONST DiskCfg *Cfg, CHAR *Buf, USIZE BufSize);
 
 /* Calculating the persistent id for a disk/partition */
 VOID DiskCfgComputeId(Disk *D, UINT64 StartLba, UINT64 SectorCount,
@@ -249,7 +249,7 @@ VOID DiskCfgComputeId(Disk *D, UINT64 StartLba, UINT64 SectorCount,
 INT  DiskCfgReadVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
                        DiskCfgFsKind Fs, DiskCfg *Out);
 INT  DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
-                        DiskCfgFsKind Fs, const CHAR *Name, BOOL IsRoot);
+                        DiskCfgFsKind Fs, CONST CHAR *Name, BOOL IsRoot);
 
 /* Apply cfg to disk/partition (id-matching, alias, is_root) */
 INT  DiskCfgApplyToDisk(Disk *D);
@@ -259,6 +259,6 @@ INT  DiskCfgApplyToPartition(Partition *P);
 VOID DiskCfgMountRoots(VOID);
 
 /* Utilities */
-BOOL DiskCfgAliasExists(const CHAR *Alias, Disk *SelfD, Partition *SelfP);
+BOOL DiskCfgAliasExists(CONST CHAR *Alias, Disk *SelfD, Partition *SelfP);
 
-INT DiskRename(Disk *D, const CHAR *NewName);
+INT DiskRename(Disk *D, CONST CHAR *NewName);

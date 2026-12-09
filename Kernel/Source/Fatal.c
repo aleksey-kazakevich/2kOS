@@ -10,10 +10,10 @@
 #define MAX_FRAMES  32
 
 EXTERN(Framebuffer, GFramebuffer);
-volatile UINT32 GPanicActive = 0;
+VOLATILE UINT32 GPanicActive = 0;
 
 STATIC VOID ATTRIBUTE(noreturn) PanicHaltForever(VOID) {
-    for (;;) asm volatile ("cli; hlt" ::: "memory");
+    for (;;) asm VOLATILE ("cli; hlt" ::: "memory");
     __builtin_unreachable();
 }
 
@@ -70,7 +70,7 @@ STATIC INLINE VOID PanicPutPixel(UINT32 X, UINT32 Y, UINT32 Argb) {
 
     switch (GFramebuffer.BytesPerPixel) {
     case 4:
-        *(volatile UINT32 *)Dst = Pixel;
+        *(VOLATILE UINT32 *)Dst = Pixel;
         break;
     case 3:
         Dst[0] = (UINT8)(Pixel & 0xFF);
@@ -78,13 +78,13 @@ STATIC INLINE VOID PanicPutPixel(UINT32 X, UINT32 Y, UINT32 Argb) {
         Dst[2] = (UINT8)((Pixel >> 16) & 0xFF);
         break;
     case 2:
-        *(volatile UINT16 *)Dst = (UINT16)Pixel;
+        *(VOLATILE UINT16 *)Dst = (UINT16)Pixel;
         break;
     }
 }
 
 STATIC VOID PanicDrawChar(UINT32 X, UINT32 Y, CHAR C, UINT32 Fg, UINT32 Bg) {
-    const UINT8 (*Glyph)[16] = FontGetGlyph(C);
+    CONST UINT8 (*Glyph)[16] = FontGetGlyph(C);
     if (!Glyph) return;
 
     for (UINT8 Row = 0; Row < FONT_HEIGHT; Row++) {
@@ -110,7 +110,7 @@ STATIC VOID PanicClearScreen(UINT32 Argb) {
 
     switch (GFramebuffer.BytesPerPixel) {
     case 4: {
-        volatile UINT32 *P = (volatile UINT32 *)Base;
+        VOLATILE UINT32 *P = (VOLATILE UINT32 *)Base;
         USIZE Count = TotalBytes / 4;
         for (USIZE I = 0; I < Count; I++) P[I] = Pixel;
         break;
@@ -127,7 +127,7 @@ STATIC VOID PanicClearScreen(UINT32 Argb) {
         break;
     }
     case 2: {
-        volatile UINT16 *P = (volatile UINT16 *)Base;
+        VOLATILE UINT16 *P = (VOLATILE UINT16 *)Base;
         USIZE Count = TotalBytes / 2;
         for (USIZE I = 0; I < Count; I++) P[I] = (UINT16)Pixel;
         break;
@@ -161,7 +161,7 @@ STATIC VOID PanicPutChar(CHAR C) {
     PanicX += FONT_WIDTH;
 }
 
-STATIC VOID PanicPutString(const CHAR *S) {
+STATIC VOID PanicPutString(CONST CHAR *S) {
     if (!S) return;
     while (*S) PanicPutChar(*S++);
 }
@@ -169,7 +169,7 @@ STATIC VOID PanicPutString(const CHAR *S) {
 STATIC VOID PanicPutHex(UINT64 V) {
     CHAR Buf[17];
     Buf[16] = '\0';
-    const CHAR *H = "0123456789ABCDEF";
+    CONST CHAR *H = "0123456789ABCDEF";
     for (INT I = 15; I >= 0; I--) { Buf[I] = H[V & 0xF]; V >>= 4; }
     PanicPutString(Buf);
 }
@@ -201,8 +201,8 @@ STATIC VOID PanicUnwindSafe(UINTPTR *Buffer, USIZE MaxFrames, UINTPTR Rip, UINTP
         if (!PagingLookupVirt(Root, Rbp)) break;
         if (!PagingLookupVirt(Root, Rbp + 8)) break;
 
-        UINTPTR NextRip = *(volatile UINTPTR *)(Rbp + 8);
-        UINTPTR NextRbp = *(volatile UINTPTR *)(Rbp);
+        UINTPTR NextRip = *(VOLATILE UINTPTR *)(Rbp + 8);
+        UINTPTR NextRbp = *(VOLATILE UINTPTR *)(Rbp);
 
         if (NextRip == 0) break;
         Buffer[Count++] = NextRip;
@@ -216,8 +216,8 @@ STATIC VOID PanicUnwindSafe(UINTPTR *Buffer, USIZE MaxFrames, UINTPTR Rip, UINTP
  * Panic show
  * ============================================================================ */
 
-STATIC VOID PanicShow(const CHAR *Title,
-                      const CHAR *File, INT Line, const CHAR *Func,
+STATIC VOID PanicShow(CONST CHAR *Title,
+                      CONST CHAR *File, INT Line, CONST CHAR *Func,
                       InterruptFrame *Frame,
                       UINTPTR FallbackRip) {
     LocalInterruptsDisable();
@@ -332,8 +332,8 @@ STATIC VOID PanicShow(const CHAR *Title,
  * Public API
  * ============================================================================ */
 
-VOID FatalWithFrame(const CHAR *Message, InterruptFrame *Frame,
-                    const CHAR *File, INT Line, const CHAR *Func) {
+VOID FatalWithFrame(CONST CHAR *Message, InterruptFrame *Frame,
+                    CONST CHAR *File, INT Line, CONST CHAR *Func) {
     UINT32 Old = __sync_lock_test_and_set(&GPanicActive, 1);
     if (Old) PanicHaltForever();
 
@@ -346,8 +346,8 @@ VOID FatalWithFrame(const CHAR *Message, InterruptFrame *Frame,
     PanicHaltForever();
 }
 
-VOID FatalImpl(const CHAR *Message, const CHAR *File, INT Line,
-               const CHAR *Func, UINTPTR CallerRip) {
+VOID FatalImpl(CONST CHAR *Message, CONST CHAR *File, INT Line,
+               CONST CHAR *Func, UINTPTR CallerRip) {
     UINT32 Old = __sync_lock_test_and_set(&GPanicActive, 1);
     if (Old) PanicHaltForever();
 

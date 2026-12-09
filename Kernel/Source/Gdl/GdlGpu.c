@@ -70,7 +70,7 @@ INT GdlInitGpus(VOID) {
  * GdlSwitchGpu
  * ========================================================================== */
 
-INT GdlSwitchGpu(const CHAR *Name) {
+INT GdlSwitchGpu(CONST CHAR *Name) {
     if (!GdlGetWidth()) return NO_OBJECT;
 
     GdlDevice *Target = NULLPTR;

@@ -72,7 +72,7 @@ STATIC INT PCacheReadDirect(Disk *Disk, UINT64 Lba, UINT32 Count, VOID *Buf) {
     return Disk->Read(Disk, Lba, Count, Buf);
 }
 
-STATIC INT PCacheWriteDirect(Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buf) {
+STATIC INT PCacheWriteDirect(Disk *Disk, UINT64 Lba, UINT32 Count, CONST VOID *Buf) {
     if (!Disk || !Disk->Write) RETURN(NO_OBJECT);
     return Disk->Write(Disk, Lba, Count, Buf);
 }
@@ -161,70 +161,72 @@ STATIC INT PCacheEnsureRoom(VOID) {
 // ============================================================================
 
 STATIC PCachePage *PCacheGetPage(Disk *Disk, UINT64 Lba) {
-    if (!Disk) return NULLPTR;
-
     UINT32 Hash = PCacheHash(Disk, Lba);
 
-    // 1. Look in the cache
     UINTPTR Flags = SpinLockAcquireIrq(&GPCache.Lock);
-
     ListHead *Pos;
     ListForEach(Pos, &GPCache.Hash[Hash]) {
         PCachePage *Page = ListEntry(Pos, PCachePage, HashNode);
         if (Page->Disk == Disk && Page->Lba == Lba) {
+            if (Page->Flags & PCACHE_FLAG_VALID) {
+                Page->RefCount++;
+                PCacheLruTouch(Page);
+                GPCache.HitCount++;
+                SpinLockReleaseIrq(&GPCache.Lock, Flags);
+                return Page;
+            }
+            if (Page->Flags & PCACHE_FLAG_LOCKED) {
+                SpinLockReleaseIrq(&GPCache.Lock, Flags);
+                TimerSleep(1);
+                return PCacheGetPage(Disk, Lba);  // retry
+            }
+            Page->Flags |= PCACHE_FLAG_LOCKED;
             Page->RefCount++;
-            PCacheLruTouch(Page);
-            GPCache.HitCount++;
             SpinLockReleaseIrq(&GPCache.Lock, Flags);
-            return Page;
+            // Читаем с диска
+            INT Rc = PCacheReadDirect(Disk, Lba, Page->SectorCount, Page->Data);
+            Flags = SpinLockAcquireIrq(&GPCache.Lock);
+            Page->Flags &= ~PCACHE_FLAG_LOCKED;
+            if (Rc == SUCCESS) Page->Flags |= PCACHE_FLAG_VALID;
+            SpinLockReleaseIrq(&GPCache.Lock, Flags);
+            return (Rc == SUCCESS) ? Page : NULLPTR;
         }
     }
 
-    GPCache.MissCount++;
-    SpinLockReleaseIrq(&GPCache.Lock, Flags);
-
-    // 2. Make room
     if (PCacheEnsureRoom() != SUCCESS) {
+        SpinLockReleaseIrq(&GPCache.Lock, Flags);
         return NULLPTR;
     }
-
-    // 3. Allocate
     PCachePage *New = PCacheAllocPage();
-    if (!New) return NULLPTR;
-
+    if (!New) {
+        SpinLockReleaseIrq(&GPCache.Lock, Flags);
+        return NULLPTR;
+    }
     New->Disk = Disk;
     New->Lba = Lba;
     New->SectorCount = PCACHE_PAGE_SIZE / Disk->SectorSize;
+    New->RefCount = 1;
+    New->Flags = PCACHE_FLAG_LOCKED;
+    ListAdd(&GPCache.Hash[Hash], &New->HashNode);
+    ListAdd(&GPCache.Lru, &New->LruNode);
+    GPCache.PageCount++;
+    SpinLockReleaseIrq(&GPCache.Lock, Flags);
 
-    // 4. Read from disk (outside the lock)
     INT Rc = PCacheReadDirect(Disk, Lba, New->SectorCount, New->Data);
-    if (Rc != SUCCESS) {
+
+    Flags = SpinLockAcquireIrq(&GPCache.Lock);
+    New->Flags &= ~PCACHE_FLAG_LOCKED;
+    if (Rc == SUCCESS) {
+        New->Flags |= PCACHE_FLAG_VALID;
+        New->LastAccess = TimerTicks();
+    } else {
+        ListDel(&New->HashNode);
+        ListDel(&New->LruNode);
+        GPCache.PageCount--;
+        SpinLockReleaseIrq(&GPCache.Lock, Flags);
         PCacheFreePage(New);
         return NULLPTR;
     }
-
-    // 5. Insert into the cache
-    Flags = SpinLockAcquireIrq(&GPCache.Lock);
-
-    // Check again — someone may have inserted it while we were reading
-    ListForEach(Pos, &GPCache.Hash[Hash]) {
-        PCachePage *Page = ListEntry(Pos, PCachePage, HashNode);
-        if (Page->Disk == Disk && Page->Lba == Lba) {
-            Page->RefCount++;
-            PCacheLruTouch(Page);
-            SpinLockReleaseIrq(&GPCache.Lock, Flags);
-            PCacheFreePage(New);
-            return Page;
-        }
-    }
-
-    New->RefCount = 1;
-    New->Flags = PCACHE_FLAG_VALID;
-    ListAdd(&GPCache.Hash[Hash], &New->HashNode);
-    ListAdd(&GPCache.Lru, &New->LruNode);
-    New->LastAccess = TimerTicks();
-    GPCache.PageCount++;
-
     SpinLockReleaseIrq(&GPCache.Lock, Flags);
     return New;
 }
@@ -291,7 +293,7 @@ INT PCacheRead(Disk *Disk, UINT64 Lba, UINT32 Count, VOID *Buf) {
     RETURN(SUCCESS);
 }
 
-INT PCacheWrite(Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buf) {
+INT PCacheWrite(Disk *Disk, UINT64 Lba, UINT32 Count, CONST VOID *Buf) {
     if (!Disk || !Buf || Count == 0) RETURN(INCORRECT_VALUE);
 
     if (!GPCache.Initialized) {
@@ -303,7 +305,7 @@ INT PCacheWrite(Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buf) {
     UINT64 ByteCount = (UINT64)Count * BytesPerSector;
     UINT64 EndByte = ByteOffset + ByteCount;
 
-    const UINT8 *In = (const UINT8*)Buf;
+    CONST UINT8 *In = (CONST UINT8*)Buf;
     UINT64 Cur = ByteOffset;
     UINT32 SectorsPerPage = PCACHE_PAGE_SIZE / BytesPerSector;
 

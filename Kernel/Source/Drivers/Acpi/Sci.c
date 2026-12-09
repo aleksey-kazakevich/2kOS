@@ -2,6 +2,7 @@
 #include <Drivers/Irq/Apic/Apic.h>
 #include <Drivers/Acpi/Acpi.h>
 #include <Drivers/Acpi/Sci.h>
+#include <Drivers/Chipset.h>
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Mem/Paging.h>
@@ -49,16 +50,16 @@ typedef struct {
     UINT32 LastEvent;
     
     // Register addresses (virt)
-    volatile VOID *Pm1aStatus;       // PM1a Status Register
-    volatile VOID *Pm1aEnable;       // PM1a Enable Register
-    volatile VOID *Pm1bStatus;       // PM1b Status Register (optional)
-    volatile VOID *Pm1bEnable;       // PM1b Enable Register (optional)
-    volatile VOID *Pm1aControl;      // PM1a Control Register
+    VOLATILE VOID *Pm1aStatus;       // PM1a Status Register
+    VOLATILE VOID *Pm1aEnable;       // PM1a Enable Register
+    VOLATILE VOID *Pm1bStatus;       // PM1b Status Register (optional)
+    VOLATILE VOID *Pm1bEnable;       // PM1b Enable Register (optional)
+    VOLATILE VOID *Pm1aControl;      // PM1a Control Register
     
-    volatile VOID *Gpe0Status;       // GPE0 Status
-    volatile VOID *Gpe0Enable;       // GPE0 Enable
-    volatile VOID *Gpe1Status;       // GPE1 Status (optional)
-    volatile VOID *Gpe1Enable;       // GPE1 Enable (optional)
+    VOLATILE VOID *Gpe0Status;       // GPE0 Status
+    VOLATILE VOID *Gpe0Enable;       // GPE0 Enable
+    VOLATILE VOID *Gpe1Status;       // GPE1 Status (optional)
+    VOLATILE VOID *Gpe1Enable;       // GPE1 Enable (optional)
     
     // GPE block sizes
     UINT8 Gpe0Len;
@@ -72,7 +73,7 @@ typedef struct {
 
 STATIC AcpiSciState GAcpiSci = {0};
 
-STATIC UINT32 AcpiSciReadReg(volatile VOID *Addr, UINT8 Width) {
+STATIC UINT32 AcpiSciReadReg(VOLATILE VOID *Addr, UINT8 Width) {
     if (!Addr) return 0;
     
     switch (Width) {
@@ -85,7 +86,7 @@ STATIC UINT32 AcpiSciReadReg(volatile VOID *Addr, UINT8 Width) {
     }
 }
 
-STATIC VOID AcpiSciWriteReg(volatile VOID *Addr, UINT8 Width, UINT32 Value) {
+STATIC VOID AcpiSciWriteReg(VOLATILE VOID *Addr, UINT8 Width, UINT32 Value) {
     if (!Addr) return;
     
     switch (Width) {
@@ -100,73 +101,90 @@ STATIC VOID AcpiSciWriteReg(volatile VOID *Addr, UINT8 Width, UINT32 Value) {
 
 STATIC VOID AcpiSciParseRegisters(VOID) {
     Acpi *AcpiObj = AcpiGet();
-    if (!AcpiObj || !AcpiObj->Fadt) return;
-    
+    if (!AcpiObj || !AcpiObj->Fadt) {
+        /* No FADT at all — try chipset PM. */
+        goto ChipsetFallback;
+    }
+
     FADT *Fadt = AcpiObj->Fadt;
-    
-    // PM1a Status (first PM1a part)
-    UINT8 *Pm1aStatusBlk = Fadt->XPm1aEvtBlk;  // Generic Address Structure
-    if (Pm1aStatusBlk[0] != 0) {  // Non-zero
+
+    /* PM1a Status */
+    UINT8 *Pm1aStatusBlk = Fadt->XPm1aEvtBlk;
+    if (Pm1aStatusBlk[0] != 0) {
         UINT8 SpaceId = Pm1aStatusBlk[0];
         UINT64 Addr = *(UINT64*)(Pm1aStatusBlk + 4);
-        UINT8 BitWidth = Pm1aStatusBlk[1];
-        UINT8 BitOffset = Pm1aStatusBlk[2];
-        
-        if (SpaceId == 0) {  // System Memory
-            GAcpiSci.Pm1aStatus = (volatile VOID*)PhysToVirt(Addr);
-        } else if (SpaceId == 1) {  // System I/O
-            GAcpiSci.Pm1aStatus = (volatile VOID*)(UINTPTR)Addr;
+        if (SpaceId == 0) {
+            GAcpiSci.Pm1aStatus = (VOLATILE VOID*)PhysToVirt(Addr);
+        } else if (SpaceId == 1) {
+            GAcpiSci.Pm1aStatus = (VOLATILE VOID*)(UINTPTR)Addr;
         }
-        
-        // PM1a Enable after Status
         if (GAcpiSci.Pm1aStatus) {
-            GAcpiSci.Pm1aEnable = (volatile VOID*)((UINTPTR)GAcpiSci.Pm1aStatus + 2);
+            GAcpiSci.Pm1aEnable = (VOLATILE VOID*)((UINTPTR)GAcpiSci.Pm1aStatus + 2);
         }
     }
-    
-    // PM1a Control
+
+    /* PM1a Control */
     UINT8 *Pm1aCntBlk = Fadt->XPm1aCntBlk;
     if (Pm1aCntBlk[0] != 0) {
         UINT8 SpaceId = Pm1aCntBlk[0];
         UINT64 Addr = *(UINT64*)(Pm1aCntBlk + 4);
-        
         if (SpaceId == 0) {
-            GAcpiSci.Pm1aControl = (volatile VOID*)PhysToVirt(Addr);
+            GAcpiSci.Pm1aControl = (VOLATILE VOID*)PhysToVirt(Addr);
         } else if (SpaceId == 1) {
-            GAcpiSci.Pm1aControl = (volatile VOID*)(UINTPTR)Addr;
+            GAcpiSci.Pm1aControl = (VOLATILE VOID*)(UINTPTR)Addr;
         }
     }
-    
-    // GPE0 block
+
+    /* GPE0 block */
     UINT8 *Gpe0Blk = Fadt->XGpe0Blk;
     if (Gpe0Blk[0] != 0) {
         UINT8 SpaceId = Gpe0Blk[0];
         UINT64 Addr = *(UINT64*)(Gpe0Blk + 4);
-        
         if (SpaceId == 0) {
-            GAcpiSci.Gpe0Status = (volatile VOID*)PhysToVirt(Addr);
+            GAcpiSci.Gpe0Status = (VOLATILE VOID*)PhysToVirt(Addr);
         } else if (SpaceId == 1) {
-            GAcpiSci.Gpe0Status = (volatile VOID*)(UINTPTR)Addr;
+            GAcpiSci.Gpe0Status = (VOLATILE VOID*)(UINTPTR)Addr;
         }
-        
-        GAcpiSci.Gpe0Enable = (volatile VOID*)((UINTPTR)GAcpiSci.Gpe0Status + 2);
+        GAcpiSci.Gpe0Enable = (VOLATILE VOID*)((UINTPTR)GAcpiSci.Gpe0Status + 2);
         GAcpiSci.Gpe0Len = Fadt->XGpe0BlkLen;
     }
-    
-    // GPE1 block (if present)
+
+    /* GPE1 block */
     UINT8 *Gpe1Blk = Fadt->XGpe1Blk;
     if (Gpe1Blk[0] != 0 && Fadt->XGpe1BlkLen > 0) {
         UINT8 SpaceId = Gpe1Blk[0];
         UINT64 Addr = *(UINT64*)(Gpe1Blk + 4);
-        
         if (SpaceId == 0) {
-            GAcpiSci.Gpe1Status = (volatile VOID*)PhysToVirt(Addr);
+            GAcpiSci.Gpe1Status = (VOLATILE VOID*)PhysToVirt(Addr);
         } else if (SpaceId == 1) {
-            GAcpiSci.Gpe1Status = (volatile VOID*)(UINTPTR)Addr;
+            GAcpiSci.Gpe1Status = (VOLATILE VOID*)(UINTPTR)Addr;
         }
-        
-        GAcpiSci.Gpe1Enable = (volatile VOID*)((UINTPTR)GAcpiSci.Gpe1Status + 2);
+        GAcpiSci.Gpe1Enable = (VOLATILE VOID*)((UINTPTR)GAcpiSci.Gpe1Status + 2);
         GAcpiSci.Gpe1Len = Fadt->XGpe1BlkLen;
+    }
+
+    /* If FADT gave us PM1a registers, we're good. */
+    if (GAcpiSci.Pm1aStatus && GAcpiSci.Pm1aControl) return;
+
+ChipsetFallback:
+    /* Fallback: use chipset PM base if available. */
+    if (ChipsetPmIsReady()) {
+        UINT16 Base = ChipsetPmGetBase();
+        if (Base) {
+            StdOutPrintf("acpi/sci: using chipset PM base 0x%X "
+                         "(FADT incomplete)\n", Base);
+            /* PIIX3 PM register layout:
+             *   +0x00 = PM1a_STS (2 bytes)
+             *   +0x02 = PM1a_EN  (2 bytes)
+             *   +0x04 = PM1a_CNT (2 bytes)
+             */
+            if (!GAcpiSci.Pm1aStatus)
+                GAcpiSci.Pm1aStatus = (VOLATILE VOID*)(UINTPTR)(Base + 0x00);
+            if (!GAcpiSci.Pm1aEnable)
+                GAcpiSci.Pm1aEnable = (VOLATILE VOID*)(UINTPTR)(Base + 0x02);
+            if (!GAcpiSci.Pm1aControl)
+                GAcpiSci.Pm1aControl = (VOLATILE VOID*)(UINTPTR)(Base + 0x04);
+        }
     }
 }
 

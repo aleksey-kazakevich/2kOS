@@ -36,7 +36,7 @@ EXTERN(VOID, SchedReschedIpiHandler(VOID));
  * CFS: table of weights
  * ============================================================================ */
 
-const UINT32 GSchedWeights[NICE_LEVELS] = {
+CONST UINT32 GSchedWeights[NICE_LEVELS] = {
     88761, 71755, 56483, 46273, 36291,   /* -20..-16 */
     29154, 23254, 18705, 14949, 11916,   /* -15..-11 */
      9548,  7620,  6100,  4904,  3906,   /* -10..-6  */
@@ -67,9 +67,9 @@ _Static_assert(sizeof(GSchedWeights) / sizeof(GSchedWeights[0]) == NICE_LEVELS,
 Task InitTask;
 Task *TaskRing = NULLPTR;
 
-STATIC volatile INT NextPid = 1;
+VOLATILE INT NextPid = 1;
 STATIC Task *ZombieList = NULLPTR;
-STATIC SpinLock GSchedLock;    /* protects global operations: list, kill, create  */
+SpinLock GSchedLock;    /* protects global operations: list, kill, create  */
 
 /* Fallback for bootstrap before installing %gs */
 STATIC Task *GBootstrapCurrentTask = NULLPTR;
@@ -80,7 +80,7 @@ STATIC UINT64 GBootstrapFrac = 0;
  * HELPERS
  * ============================================================================ */
 
-STATIC INLINE PerCpu *TryGetPerCpu(VOID) {
+PerCpu *TryGetPerCpu(VOID) {
     UINT64 GsBase = ReadMSR(0xC0000101);
     if (GsBase == 0) return NULLPTR;
     return (PerCpu *)GsBase;
@@ -106,7 +106,7 @@ STATIC VOID FreeKernelStack(VOID *Virt, USIZE Size) {
     PhysAllocFreeRange(PhysAllocGet(), VirtToPhysPtr(Virt), Pages);
 }
 
-STATIC VOID FreeTaskResources(Task *T) {
+VOID FreeTaskResources(Task *T) {
     if (!T || T == &InitTask) return;
 
     /* Close all KObj handles — drop refcounts, call Close callbacks */
@@ -170,7 +170,7 @@ STATIC VOID SetCurrentTask(Task *T) {
  * Tail->RunNext = head.
  * ============================================================================ */
 
-STATIC VOID RqAddLocked(PerCpu *P, Task *T) {
+VOID RqAddLocked(PerCpu *P, Task *T) {
     if (!P || !T) return;
     if (T->OnRunQueue) return;
 
@@ -192,7 +192,7 @@ STATIC VOID RqAddLocked(PerCpu *P, Task *T) {
     P->Load += T->Weight;
 }
 
-STATIC BOOL RqDelLocked(PerCpu *P, Task *T) {
+BOOL RqDelLocked(PerCpu *P, Task *T) {
     if (!P || !T || !T->OnRunQueue) return FALSE;
 
     /* Case 1: The only task */
@@ -357,8 +357,8 @@ VOID SchedulerInit(VOID) {
     InitTask.Cwd = VfsCurrentDir;
     if (InitTask.Cwd) VfsInodeRef(InitTask.Cwd);
 
-    asm volatile ("fninit");
-    asm volatile ("fxsave %0" : "=m"(InitTask.FpuState) :: "memory");
+    asm VOLATILE ("fninit");
+    asm VOLATILE ("fxsave %0" : "=m"(InitTask.FpuState) :: "memory");
 
     TaskRing = &InitTask;
     NextPid = 1;
@@ -436,7 +436,7 @@ VOID SchedulerInitPerCpu(UINT32 CpuIndex) {
  * TASK CREATE
  * ============================================================================ */
 
-STATIC VOID LinkGlobalRingLocked(Task *T) {
+VOID LinkGlobalRingLocked(Task *T) {
     if (T->InRing) return;
     if (!TaskRing) {
         TaskRing = T;
@@ -539,7 +539,7 @@ STATIC VOID InheritCredentials(Task *T) {
     }
 }
 
-INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
+INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, CONST CHAR *Name) {
     if (!Entry) return -1;
     if (StackSize == 0) StackSize = KSTACK_SIZE;
 
@@ -589,7 +589,7 @@ INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name) {
     return T->Pid;
 }
 
-INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name, VOID *UserData) {
+INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, CONST CHAR *Name, VOID *UserData) {
     INT Pid = TaskCreate(Entry, StackSize, Name);
     if (Pid < 0) return Pid;
 
@@ -609,13 +609,13 @@ INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name, VOID *U
     return Pid;
 }
 
-INT UserTaskCreate(const VOID *Image,
+INT UserTaskCreate(CONST VOID *Image,
                    USIZE ImageSize,
                    USIZE UserStackSize,
                    USIZE KernelStackSize,
                    INT ArgC,
                    UINTPTR ArgvUserPtr,
-                   const CHAR *Name) {
+                   CONST CHAR *Name) {
     if (!Image || ImageSize == 0) return -1;
 
     if (UserStackSize == 0) UserStackSize = USER_STACK_DEFAULT;
@@ -717,7 +717,7 @@ INT UserTaskCreateFromPageTable(UINT64 *Pml4,
                                  UINT64 Entry,
                                  UINT64 UserSp,
                                  UINT64 HeapStart,
-                                 const CHAR *Name) {
+                                 CONST CHAR *Name) {
     if (!Pml4 || !Entry) return -1;
 
     Task *T = (Task *)MemoryAllocateAligned(sizeof(Task), 16);
@@ -1070,8 +1070,7 @@ VOID ScheduleFromIsr(UINT64 *Regs, UINT64 **OutRegsPtr) {
             UpdateKernelStack(KernelStackTop(Cur));
         }
     } else {
-        Cur->Regs = (TaskFrame *)Regs;
-
+	Cur->Regs = (TaskFrame *)Regs;
         /* We return the preempted task to its CPU queue. */
         if (Cur->State == TASK_RUNNING) {
             INT CurCpu = Self ? (INT)Self->CpuIndex : 0;
@@ -1090,7 +1089,8 @@ VOID ScheduleFromIsr(UINT64 *Regs, UINT64 **OutRegsPtr) {
         /* If Cur->State == TASK_BLOCKED/ZOMBIE — do not touch. */
     }
 
-    asm volatile ("fxsave %0" : "=m"(Cur->FpuState) :: "memory");
+    asm VOLATILE("clts");
+    asm VOLATILE ("fxsave %0" : "=m"(Cur->FpuState) :: "memory");
 
     /* Accounting */
     UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
@@ -1147,10 +1147,15 @@ VOID ScheduleFromIsr(UINT64 *Regs, UINT64 **OutRegsPtr) {
     if (Self) Self->CurrentTask = Next;
     else      GBootstrapCurrentTask = Next;
 
-    asm volatile ("fxrstor %0" :: "m"(Next->FpuState) : "memory");
+    if (((UINT64)&Next->FpuState & 0xF) != 0) {
+    	Fatal("FPU state not aligned in ScheduleFromIsr");
+    }
+    asm VOLATILE("clts");
+    asm VOLATILE ("fxrstor %0" :: "m"(Next->FpuState) : "memory");
     *OutRegsPtr = (UINT64 *)Next->Regs;
     UpdateKernelStack(KernelStackTop(Next));
     PagingSwitch(TaskMm(Next));
+    WriteMSR(0xC0000100, Next->FsBase);
 }
 
 
@@ -1168,7 +1173,8 @@ TaskFrame *PrepareInitialStack(UINT64 Entry,
                                UINTPTR ArgvPtr,
                                BOOL UserMode) {
     UINTPTR Top = ((UINTPTR)KernelStackTopAddr) & ~0xFULL;
-    TaskFrame *Frame = (TaskFrame *)(Top - sizeof(TaskFrame));
+    #define SYSCALL_FRAME_RESERVE 256
+    TaskFrame *Frame = (TaskFrame *)(Top - SYSCALL_FRAME_RESERVE - sizeof(TaskFrame));
     MemSet(Frame, 0, sizeof(TaskFrame));
 
     Frame->Rdi = (UINT64)ArgC;
@@ -1318,13 +1324,11 @@ INT SchedulerKill(int Pid) {
     SpinLockReleaseIrq(&GSchedLock, F);
 
     if (IsCurrent) {
-        for (;;) {
-            LocalInterruptsEnable();
-            Halt();
-        }
+        PerCpu *Self = TryGetPerCpu();
+        if (Self) Self->NeedResched = TRUE;
+        ApicSendIpi(Self->LapicId, SCHED_RESCHED_IPI_VECTOR);
     }
 
-    FreeTaskResources(Found);
     return 0;
 }
 
@@ -1339,8 +1343,6 @@ INT TaskStop(int Pid) {
 }
 
 VOID TaskExit(int ExitCode) {
-    ReapZombies();
-
     UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
 
     PerCpu *Self = TryGetPerCpu();
@@ -1353,7 +1355,6 @@ VOID TaskExit(int ExitCode) {
 
     Cur->ExitCode = ExitCode;
     Cur->State = TASK_ZOMBIE;
-    AddToZombieListLocked(Cur);
     UnlinkGlobalRingLocked(Cur);
 
     INT Cpu = Cur->Cpu;
@@ -1366,8 +1367,23 @@ VOID TaskExit(int ExitCode) {
         }
     }
 
+    /* Wake the parent if it is waiting in wait4. */
+    Task *Parent = NULLPTR;
+    if (TaskRing) {
+        Task *It = TaskRing->Next;
+        do {
+            if (It->Pid == Cur->ParentPid) { Parent = It; break; }
+            It = It->Next;
+        } while (It != TaskRing->Next);
+    }
+
     SpinLockReleaseIrq(&GSchedLock, F);
 
+    if (Parent) TaskWakeup(Parent);
+
+    /* Free resources, then park the task. The parent's wait4 will
+     * pick up WaitStatus and FreeTaskResources, so we do NOT free
+     * here. The task is now a zombie that only wait4 can reap. */
     for (;;) {
         LocalInterruptsEnable();
         Halt();
@@ -1376,14 +1392,33 @@ VOID TaskExit(int ExitCode) {
 
 VOID ReapZombies(VOID) {
     UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
+    Task *Keep = NULLPTR;   // tasks with ParentPid != 0
     Task *Z = ZombieList;
     ZombieList = NULLPTR;
     SpinLockReleaseIrq(&GSchedLock, F);
 
     while (Z) {
         Task *NextZ = Z->ZombieNext;
-        FreeTaskResources(Z);
+        if (Z->ParentPid == 0) {
+            FreeTaskResources(Z);
+        } else {
+            // Put back in a temporary list
+            Z->ZombieNext = Keep;
+            Keep = Z;
+        }
         Z = NextZ;
+    }
+
+    // Restore the kept tasks
+    if (Keep) {
+        F = SpinLockAcquireIrq(&GSchedLock);
+        while (Keep) {
+            Task *N = Keep->ZombieNext;
+            Keep->ZombieNext = ZombieList;
+            ZombieList = Keep;
+            Keep = N;
+        }
+        SpinLockReleaseIrq(&GSchedLock, F);
     }
 }
 
@@ -1394,26 +1429,33 @@ VOID ReapZombies(VOID) {
 VOID TaskBlock(VOID) {
     Task *Cur = GetCurrentTask();
     if (!Cur || Cur == &InitTask) return;
-
+    
     PerCpu *Self = TryGetPerCpu();
     INT MyCpu = Self ? (INT)Self->CpuIndex : 0;
     PerCpu *P = PerCpuGetByIndex((UINT32)MyCpu);
-
+    
     if (P) {
         UINTPTR F = SpinLockAcquireIrq(&P->RunQueueLock);
+        if (Cur->State == TASK_READY) {
+            SpinLockReleaseIrq(&P->RunQueueLock, F);
+            return;
+        }
+        
         Cur->State = TASK_BLOCKED;
-        if (Cur->OnRunQueue) RqDelLocked(P, Cur);
+        if (Cur->OnRunQueue) {
+            RqDelLocked(P, Cur);
+        }
+
         SpinLockReleaseIrq(&P->RunQueueLock, F);
     } else {
+        if (Cur->State == TASK_READY) return;
         Cur->State = TASK_BLOCKED;
         Cur->OnRunQueue = FALSE;
     }
-
-    while (1) {
-        /* The state changes in TaskWakeup. Reading without lock is enough. */
-        if (Cur->State != TASK_BLOCKED) break;
+    
+    while (Cur->State == TASK_BLOCKED) {
         LocalInterruptsEnable();
-        Halt();
+        asm VOLATILE("sti; hlt; cli" ::: "memory");
     }
 }
 

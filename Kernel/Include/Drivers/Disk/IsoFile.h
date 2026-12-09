@@ -23,8 +23,8 @@
  * and the backing file is closed.
  */
 INT IsoMountFromFile(VfsInode *BaseDir,
-                     const CHAR *FilePath,
-                     const CHAR *MountName);;
+                     CONST CHAR *FilePath,
+                     CONST CHAR *MountName);;
 
 /*
  * Mount an ISO9660 image that is already resident in memory
@@ -36,7 +36,7 @@ INT IsoMountFromFile(VfsInode *BaseDir,
  * Size   - size in bytes (rounded up to 2048 internally).
  * Name   - mount point name (e.g. "USER"). Must not be empty.
  */
-INT IsoMountFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name);
+INT IsoMountFromMemory(CONST VOID *Data, UINT64 Size, CONST CHAR *Name);
 
 /*
  * Register an in-memory ISO as a virtual Disk without mounting it.
@@ -48,4 +48,4 @@ INT IsoMountFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name);
  * The image bytes are NOT copied and NOT freed here.
  * Returns SUCCESS or an error code.
  */
-INT IsoRegisterFromMemory(const VOID *Data, UINT64 Size, const CHAR *Name);
+INT IsoRegisterFromMemory(CONST VOID *Data, UINT64 Size, CONST CHAR *Name);

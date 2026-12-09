@@ -47,7 +47,7 @@ STATIC ArpCacheEntry *ArpCacheAllocLocked(VOID) {
     return Oldest;
 }
 
-VOID ArpCacheAdd(UINT32 Ip, const UINT8 *Mac) {
+VOID ArpCacheAdd(UINT32 Ip, CONST UINT8 *Mac) {
     if (!Mac) return;
 
     UINTPTR F = SpinLockAcquireIrq(&GArpLock);
@@ -129,7 +129,7 @@ INT ArpQueuePacket(NetworkDevice *Dev, UINT32 Ip, NetworkBuf *Buf) {
  */
 
 INT ArpOutput(NetworkDevice *Dev, UINT16 Op, UINT32 TargetIp,
-              const UINT8 *TargetMac) {
+              CONST UINT8 *TargetMac) {
     if (!Dev) return NO_OBJECT;
 
     NetworkBuf *Buf = NetworkAllocBuf(sizeof(ArpHeader));

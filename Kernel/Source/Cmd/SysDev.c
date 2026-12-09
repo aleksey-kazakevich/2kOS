@@ -281,7 +281,7 @@ STATIC VOID PrintDeviceInfo(SysDevice *Dev) {
     StdOutPrintf("\n");
 }
 
-STATIC INT CmdSysDevInfo(const CHAR *Arg) {
+STATIC INT CmdSysDevInfo(CONST CHAR *Arg) {
     if (!Arg) {
         StdErrPrintf("usage: sysdev info <name|id>\n");
         return -1;
@@ -312,7 +312,7 @@ STATIC INT CmdSysDevInfo(const CHAR *Arg) {
 STATIC BOOL GFindFound;
 
 STATIC VOID FindVisitor(SysDevice *Dev, VOID *UserData) {
-    const CHAR *Substr = (const CHAR *)UserData;
+    CONST CHAR *Substr = (CONST CHAR *)UserData;
     if (!Substr) return;
 
     // We are looking for a case-insensitive substring (simplified — direct occurrence)
@@ -322,7 +322,7 @@ STATIC VOID FindVisitor(SysDevice *Dev, VOID *UserData) {
     }
 }
 
-STATIC INT CmdSysDevFind(const CHAR *Substr) {
+STATIC INT CmdSysDevFind(CONST CHAR *Substr) {
     if (!Substr) {
         StdErrPrintf("usage: sysdev find <substring>\n");
         return -1;
@@ -345,7 +345,7 @@ STATIC INT CmdSysDevFind(const CHAR *Substr) {
 // TYPE
 // ============================================================================
 
-STATIC SysDeviceType ParseType(const CHAR *Str) {
+STATIC SysDeviceType ParseType(CONST CHAR *Str) {
     if (StrCaseCmp(Str, "root") == 0)       return SYSDEV_TYPE_ROOT;
     if (StrCaseCmp(Str, "bus") == 0)        return SYSDEV_TYPE_BUS;
     if (StrCaseCmp(Str, "controller") == 0) return SYSDEV_TYPE_CONTROLLER;
@@ -373,7 +373,7 @@ STATIC VOID FilterByType(SysDevice *Dev, VOID *UserData) {
     }
 }
 
-STATIC INT CmdSysDevType(const CHAR *TypeStr) {
+STATIC INT CmdSysDevType(CONST CHAR *TypeStr) {
     if (!TypeStr) {
         StdErrPrintf("usage: sysdev type <type>\n");
         return -1;
@@ -418,13 +418,13 @@ STATIC INT CmdSysDevCount(VOID) {
 // HANDLER
 // ============================================================================
 
-INT CmdSysDevHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdSysDevHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         CmdSysDevHelp();
         return 0;
     }
 
-    const CHAR *Cmd = ArgV[1];
+    CONST CHAR *Cmd = ArgV[1];
 
     if (StrCmp(Cmd, "list") == 0 || StrCmp(Cmd, "ls") == 0) {
         return CmdSysDevList();

@@ -35,8 +35,8 @@ STATIC UINT16 PitReadCount(VOID) {
 
 // Calibration via PIT: start the counter for N ms, measure TSC
 STATIC BOOL TscCalibrateWithPit(VOID) {
-    const UINT32 CalMs = 50;                    // 50 ms — accurate enough
-    const UINT32 PitTicks = (PIT_FREQ * CalMs) / 1000;
+    CONST UINT32 CalMs = 50;                    // 50 ms — accurate enough
+    CONST UINT32 PitTicks = (PIT_FREQ * CalMs) / 1000;
 
     // PIT 16-bit, max 65535
     if (PitTicks == 0 || PitTicks > 0xFFFF) {
@@ -196,6 +196,7 @@ VOID TimerSleep(UINT32 Ms) {
     if (Need == 0) Need = 1;
 
     while ((TimerTicks() - Start) < Need) {
+        LocalInterruptsEnable();
         Halt();
     }
 }

@@ -26,7 +26,7 @@
 
 #define NICE_0_WEIGHT   (1024ULL)
 
-extern const UINT32 GSchedWeights[NICE_LEVELS];
+extern CONST UINT32 GSchedWeights[NICE_LEVELS];
 
 STATIC INLINE UINT32 NiceToWeight(INT Nice) {
     if (Nice < NICE_MIN) Nice = NICE_MIN;
@@ -83,6 +83,12 @@ typedef struct Task {
     VOID *KernelStack;
     USIZE KernelStackSize;
     INT ExitCode;
+
+    struct Task *ChildList;
+    struct Task *ChildNext;
+    struct Task *ChildPrev;
+
+    UINT64 FsBase;
 
     /* Global ring of all tasks (to bypass / kill / list) */
     struct Task *Next;
@@ -154,21 +160,22 @@ typedef struct {
 VOID SchedulerInit(VOID);
 VOID SchedulerInitPerCpu(UINT32 CpuIndex);   /* called from SmpInit/ApEntry */
 
-INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name);
-INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, const CHAR *Name, VOID *UserData);
+INT TaskCreate(VOID (*Entry)(VOID), USIZE StackSize, CONST CHAR *Name);
+INT TaskCreateEx(VOID (*Entry)(VOID), USIZE StackSize, CONST CHAR *Name, VOID *UserData);
 
-INT UserTaskCreate(const VOID *Image,
+INT UserTaskCreate(CONST VOID *Image,
                    USIZE ImageSize,
                    USIZE UserStackSize,
                    USIZE KernelStackSize,
                    INT ArgC,
                    UINTPTR ArgvUserPtr,
-                   const CHAR *Name);
+                   CONST CHAR *Name);
 
 INT TaskList(TaskInfo *Buf, USIZE Max);
 INT TaskListEx(TaskInfoEx *Buf, USIZE Max);
 INT TaskStop(int Pid);
 VOID TaskExit(int ExitCode);
+VOID FreeTaskResources(Task *T);
 VOID ReapZombies(VOID);
 VOID ScheduleFromIsr(UINT64 *Regs, UINT64 **OutRegsPtr);
 Task *GetCurrentTask(VOID);
@@ -198,7 +205,7 @@ INT UserTaskCreateFromPageTable(UINT64 *Pml4,
                                  UINT64 Entry,
                                  UINT64 UserSp,
                                  UINT64 HeapStart,
-                                 const CHAR *Name);
+                                 CONST CHAR *Name);
 
 VOID TaskBlock(VOID);
 VOID TaskWakeup(Task *T);

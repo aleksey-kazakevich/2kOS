@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdMountRegister(VOID);
-INT CmdMountHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]);

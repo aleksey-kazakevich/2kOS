@@ -133,7 +133,7 @@ struct limine_memmap_entry *LimineFindUsableMemory(UINT64 Size) {
     return NULLPTR;
 }
 
-const CHAR *LimineMemoryTypeToString(UINT64 Type) {
+CONST CHAR *LimineMemoryTypeToString(UINT64 Type) {
     switch (Type) {
         case LIMINE_MEMMAP_USABLE: return "Usable";
         case LIMINE_MEMMAP_RESERVED: return "Reserved";
@@ -195,7 +195,7 @@ BOOL LimineCmdLineAvailable(VOID) {
     return cmdline_req.response != NULLPTR;
 }
 
-const CHAR* LimineGetCmdLine(VOID) {
+CONST CHAR* LimineGetCmdLine(VOID) {
     if (!LimineCmdLineAvailable()) {
         return "";
     }
@@ -223,7 +223,7 @@ struct limine_file *LimineGetModule(UINT64 Index) {
     return Resp->modules[Index];
 }
 
-struct limine_file *LimineFindModuleByPath(const CHAR *Substring) {
+struct limine_file *LimineFindModuleByPath(CONST CHAR *Substring) {
     UINT64 Count = LimineGetModuleCount();
     for (UINT64 I = 0; I < Count; I++) {
         struct limine_file *F = LimineGetModule(I);
@@ -234,7 +234,7 @@ struct limine_file *LimineFindModuleByPath(const CHAR *Substring) {
     return NULLPTR;
 }
 
-struct limine_file *LimineFindModuleByString(const CHAR *String) {
+struct limine_file *LimineFindModuleByString(CONST CHAR *String) {
     UINT64 Count = LimineGetModuleCount();
     for (UINT64 I = 0; I < Count; I++) {
         struct limine_file *F = LimineGetModule(I);

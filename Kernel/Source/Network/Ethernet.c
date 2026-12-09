@@ -6,8 +6,8 @@
 #include <Io/StdOut.h>
 #include <Return.h>
 
-const UINT8 ETH_MAC_BROADCAST[NETWORK_ETH_ALEN] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
-const UINT8 ETH_MAC_ZERO[NETWORK_ETH_ALEN]      = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+CONST UINT8 ETH_MAC_BROADCAST[NETWORK_ETH_ALEN] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+CONST UINT8 ETH_MAC_ZERO[NETWORK_ETH_ALEN]      = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 
 STATIC NetworkRxHandler GEthProtocols[65536];
 
@@ -30,7 +30,7 @@ STATIC INT EthHexDigit(CHAR C) {
     return -1;
 }
 
-INT EthernetMacPTon(const CHAR *Str, UINT8 *Mac) {
+INT EthernetMacPTon(CONST CHAR *Str, UINT8 *Mac) {
     if (!Str || !Mac) return INCORRECT_VALUE;
 
     for (INT I = 0; I < NETWORK_ETH_ALEN; I++) {
@@ -54,7 +54,7 @@ BOOL EthernetMacEqual(UINT8 *Mac1, UINT8 *Mac2) {
     return MemCmp(Mac1, Mac2, NETWORK_ETH_ALEN) == 0;
 }
 
-BOOL EthernetIsBroadcast(const UINT8 *Mac) {
+BOOL EthernetIsBroadcast(CONST UINT8 *Mac) {
     if (!Mac) return FALSE;
     for (INT I = 0; I < NETWORK_ETH_ALEN; I++) {
         if (Mac[I] != 0xFF) return FALSE;
@@ -62,7 +62,7 @@ BOOL EthernetIsBroadcast(const UINT8 *Mac) {
     return TRUE;
 }
 
-BOOL EthernetIsMulticast(const UINT8 *Mac) {
+BOOL EthernetIsMulticast(CONST UINT8 *Mac) {
     if (!Mac) return FALSE;
     return (Mac[0] & 0x01) != 0;
 }

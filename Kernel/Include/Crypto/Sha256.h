@@ -12,7 +12,7 @@ typedef struct {
 } Sha256Ctx;
 
 VOID Sha256Init(Sha256Ctx *Ctx);
-VOID Sha256Update(Sha256Ctx *Ctx, const UINT8 *Data, UINT32 Len);
+VOID Sha256Update(Sha256Ctx *Ctx, CONST UINT8 *Data, UINT32 Len);
 VOID Sha256Final(Sha256Ctx *Ctx, UINT8 *OutHash);
-VOID Sha256Hash(const UINT8 *Data, UINT32 Len, UINT8 *OutHash);
+VOID Sha256Hash(CONST UINT8 *Data, UINT32 Len, UINT8 *OutHash);
 INT Sha256SelfTest(VOID);

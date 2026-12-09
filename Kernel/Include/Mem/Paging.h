@@ -179,7 +179,7 @@ VOID     PagingUnmapUserRegion(UINT64 *RootTable, VOID *Addr, USIZE Size);
 
 // Safe copies to/from a user address space. These validate PTE_USER and
 // (for writes) PTE_WRITABLE, and never touch kernel-mapped memory.
-INT      PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, const VOID *Src, USIZE Size);
+INT      PagingCopyToUser(UINT64 *RootTable, UINT64 Dest, CONST VOID *Src, USIZE Size);
 INT      PagingCopyFromUser(UINT64 *RootTable, VOID *Dest, UINT64 Src, USIZE Size);
 
 // ============================================================================
@@ -207,3 +207,20 @@ STATIC INLINE UINT64 PagingPml4Index(UINT64 Va) {
 STATIC INLINE BOOL PagingIsUserAddress(UINT64 Addr) {
     return Addr < USER_ADDR_LIMIT;
 }
+
+/*
+ * Clone the user half of ParentRoot into ChildRoot using copy-on-write.
+ *
+ * Every present 4K leaf page with PTE_USER is:
+ *   - marked read-only in ParentRoot (PTE_WRITABLE cleared),
+ *   - mapped read-only in ChildRoot at the same virtual address,
+ *   - refcounted (PhysAllocPageRef) so that neither side frees it
+ *     while the other still uses it.
+ *
+ * Shared / writable pages that the child must NOT inherit (kernel
+ * mappings, huge pages) are not copied. Huge pages are rejected with
+ * NOT_SUPPORTED until we add MAP_HUGETLB.
+ *
+ * 5-level paging is rejected with NOT_SUPPORTED for now (TODO).
+ */
+INT PagingCloneUserCOW(UINT64 *ParentRoot, UINT64 *ChildRoot);

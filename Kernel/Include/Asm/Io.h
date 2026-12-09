@@ -1,41 +1,42 @@
 #pragma once
 
+#include <Drivers/Com.h>
 #include <Types.h>
 
 STATIC INLINE UINT8 Inb(UINT16 Port)
 {
     UINT8 Ret;
-    asm volatile("inb %1, %0" : "=a"(Ret) : "Nd"(Port));
+    asm VOLATILE("inb %1, %0" : "=a"(Ret) : "Nd"(Port));
     return Ret;
 }
 
 STATIC INLINE VOID Outb(UINT16 Port, UINT8 Data)
 {
-    asm volatile("outb %0, %1" : : "a"(Data), "Nd"(Port));
+    asm VOLATILE("outb %0, %1" : : "a"(Data), "Nd"(Port));
 }
 
 STATIC INLINE UINT16 Inw(UINT16 Port)
 {
     UINT16 Ret;
-    asm volatile("inw %1, %0" : "=a"(Ret) : "Nd"(Port));
+    asm VOLATILE("inw %1, %0" : "=a"(Ret) : "Nd"(Port));
     return Ret;
 }
 
 STATIC INLINE VOID Outw(UINT16 Port, UINT16 Data)
 {
-    asm volatile("outw %0, %1" : : "a"(Data), "Nd"(Port));
+    asm VOLATILE("outw %0, %1" : : "a"(Data), "Nd"(Port));
 }
 
 STATIC INLINE UINT32 Inl(UINT16 Port)
 {
     UINT32 Ret;
-    asm volatile("inl %1, %0" : "=a"(Ret) : "Nd"(Port));
+    asm VOLATILE("inl %1, %0" : "=a"(Ret) : "Nd"(Port));
     return Ret;
 }
 
 STATIC INLINE VOID Outl(UINT16 Port, UINT32 Data)
 {
-    asm volatile("outl %0, %1" : : "a"(Data), "Nd"(Port));
+    asm VOLATILE("outl %0, %1" : : "a"(Data), "Nd"(Port));
 }
 
 STATIC INLINE VOID IoWait(VOID) {
@@ -48,7 +49,7 @@ STATIC INLINE VOID DebugPutChar(CHAR C) {
     Outb(DEBUG_PORT, C);  // QEMU debug port
 }
 
-STATIC INLINE VOID DebugPutString(const CHAR *Str) {
+STATIC INLINE VOID DebugPutString(CONST CHAR *Str) {
     while (*Str) {
         Outb(DEBUG_PORT, *Str++);
     }
@@ -56,7 +57,7 @@ STATIC INLINE VOID DebugPutString(const CHAR *Str) {
 
 STATIC INLINE VOID DebugPutHex(UINT64 Val) {
     CHAR Buf[17];
-    const CHAR *Hex = "0123456789ABCDEF";
+    CONST CHAR *Hex = "0123456789ABCDEF";
     Buf[16] = '\0';
     
     // Fill in strictly from end to beginning
@@ -67,3 +68,5 @@ STATIC INLINE VOID DebugPutHex(UINT64 Val) {
     
     DebugPutString(Buf);
 }
+
+#define COMLOG(fmt, ...) do { if (ComGetDefault()) ComPrintf(ComGetDefault(), fmt "\n", ##__VA_ARGS__); } while(0)

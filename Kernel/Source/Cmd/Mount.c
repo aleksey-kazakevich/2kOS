@@ -28,12 +28,12 @@ STATIC VOID CmdMountPrintHelp(VOID) {
 
 /* Разбирает имя на "диск" + индекс раздела.
  * Возвращает TRUE, если имя похоже на раздел (SATA0:1 или SATA0p1). */
-STATIC BOOL CmdMountParsePartition(const CHAR *Name,
+STATIC BOOL CmdMountParsePartition(CONST CHAR *Name,
                                    CHAR *DiskName, USIZE DiskNameSz,
                                    UINT32 *OutIndex) {
     if (!Name || !DiskName || DiskNameSz == 0) return FALSE;
 
-    const CHAR *Sep = StrChr(Name, ':');
+    CONST CHAR *Sep = StrChr(Name, ':');
     if (Sep) {
         USIZE Len = (USIZE)(Sep - Name);
         if (Len == 0 || Len >= DiskNameSz) return FALSE;
@@ -43,7 +43,7 @@ STATIC BOOL CmdMountParsePartition(const CHAR *Name,
         return (*OutIndex > 0);
     }
 
-    const CHAR *P = StrrChr(Name, 'p');
+    CONST CHAR *P = StrrChr(Name, 'p');
     if (P && P != Name && P[1] >= '0' && P[1] <= '9') {
         USIZE Len = (USIZE)(P - Name);
         if (Len == 0 || Len >= DiskNameSz) return FALSE;
@@ -58,7 +58,7 @@ STATIC BOOL CmdMountParsePartition(const CHAR *Name,
 
 /* Ищет точку монтирования по VfsInode (root) и возвращает её имя,
  * чтобы проверить, не занято ли уже. */
-STATIC BOOL CmdMountIsMounted(const CHAR *MountName) {
+STATIC BOOL CmdMountIsMounted(CONST CHAR *MountName) {
     if (!MountName || !VfsRootInode) return FALSE;
     CHAR Path[96];
     SnPrintf(Path, sizeof(Path), "%s::/", MountName);
@@ -70,9 +70,9 @@ STATIC BOOL CmdMountIsMounted(const CHAR *MountName) {
     return FALSE;
 }
 
-INT CmdMountHandler(INT ArgC, const CHAR *ArgV[]) {
-    const CHAR *Name;
-    const CHAR *FsType;
+INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
+    CONST CHAR *Name;
+    CONST CHAR *FsType;
     Disk *D = NULLPTR;
     Partition *Part = NULLPTR;
     UINT64 StartLba = 0;
@@ -99,7 +99,7 @@ INT CmdMountHandler(INT ArgC, const CHAR *ArgV[]) {
     BOOL LooksLikeFile = (StrChr(Name, ':') == NULLPTR) &&
                          (StrChr(Name, '/') != NULLPTR || StrChr(Name, '.') != NULLPTR);
     if (LooksLikeFile && NameLen > 4) {
-        const CHAR *Ext = Name + NameLen - 4;
+        CONST CHAR *Ext = Name + NameLen - 4;
         if (StrCaseCmp(Ext, ".iso") == 0) {
             INT Rc = IsoMountFromFile(VfsCurrentDir, Name, FsType);
             if (Rc != SUCCESS) {

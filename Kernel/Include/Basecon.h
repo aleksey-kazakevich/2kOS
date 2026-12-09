@@ -9,6 +9,11 @@
 #define BASECON_KEY_QUEUE_SIZE 128
 #define BASECON_MAX_WIDTH 256
 #define BASECON_MAX_HEIGHT 128
+#define BASECON_PROMPT_ROW_INVALID  ((UINT32)-1)
+/* Echo modes for BaseconReadLineEx. */
+#define BASECON_ECHO_NONE  0
+#define BASECON_ECHO_STAR  1
+#define BASECON_ECHO_YES   2
 
 typedef struct {
     CHAR Buffer[BASECON_INPUT_BUFFER_SIZE];
@@ -49,7 +54,7 @@ typedef struct {
     BOOL InputMode;
     CHAR Prompt[64];
 
-    volatile BOOL PromptPending;
+    VOLATILE BOOL PromptPending;
 
     BOOL WaitingForProgram;
     INT  WaitingPid;
@@ -57,6 +62,18 @@ typedef struct {
     BOOL   CursorBlinkOn;
     BOOL   CursorBlinkShow;
     UINT32 CursorBlinkMs;
+
+    /* ANSI state machine */
+    UINT8  AnsiState;         /* 0=normal, 1=ESC, 2=CSI, 3=CSI_priv, 4=OSC */
+    UINT8  AnsiPriv;          /* '?' or 0 */
+    UINT8  AnsiParams[8];     /* numeric params, up to 8 */
+    UINT8  AnsiParamCount;
+    UINT8  AnsiParamCur;      /* current param being built */
+    BOOL   AnsiParamValid;    /* current param has digits */
+
+    /* Saved cursor (ESC 7 / ESC 8) */
+    UINT32 SavedCursorX;
+    UINT32 SavedCursorY;
 
     SpinLock Lock;
 } Basecon;
@@ -76,21 +93,21 @@ typedef struct {
     BOOL  Pressed;
 } BaseconKeyEvent;
 
-typedef VOID (*BaseconInputCallback)(const CHAR *Input, VOID *UserData);
+typedef VOID (*BaseconInputCallback)(CONST CHAR *Input, VOID *UserData);
 
 INT  BaseconInit(Framebuffer *FB);
 VOID BaseconClear(VOID);
-VOID BaseconPutString(const CHAR *Str);
+VOID BaseconPutString(CONST CHAR *Str);
 VOID BaseconPutChar(CHAR C);
-INT  BaseconPrintf(BaseconMsgType Type, const CHAR *Fmt, ...);
+INT  BaseconPrintf(BaseconMsgType Type, CONST CHAR *Fmt, ...);
 VOID BaseconSetColors(FramebufferColor Fg, FramebufferColor Bg);
 Basecon *BaseconGet(VOID);
 VOID BaseconSetEnabled(BOOL Enabled);
 
-VOID BaseconSetPrompt(const CHAR *Prompt);
+VOID BaseconSetPrompt(CONST CHAR *Prompt);
 VOID BaseconInputStart(VOID);
 VOID BaseconInputEnd(VOID);
-const CHAR* BaseconGetInput(VOID);
+CONST CHAR* BaseconGetInput(VOID);
 VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed);
 BOOL BaseconIsInputMode(VOID);
 VOID BaseconSetInputCallback(BaseconInputCallback Callback, VOID *UserData);
@@ -99,9 +116,14 @@ VOID BaseconRedrawFull(VOID);
 VOID BaseconCheckProgramStatus(VOID);
 
 STATIC INLINE VOID BaseconSetPromptFixed(BOOL Enable) { (VOID)Enable; }
-STATIC INLINE VOID BaseconAddToScrollback(const CHAR *Str) { (VOID)Str; }
+STATIC INLINE VOID BaseconAddToScrollback(CONST CHAR *Str) { (VOID)Str; }
 
 VOID BaseconStartConsoleThread(VOID);
 
 BOOL BaseconIsShutdown(VOID);
 VOID BaseconShutdown(BOOL ClearScreen);
+
+BOOL BaseconReadLine(CONST CHAR *Prompt, CHAR *Out, UINT32 MaxLen, BOOL Echo);
+BOOL BaseconReadLineEx(CONST CHAR *Prompt, CHAR *Out, UINT32 MaxLen,
+                       UINT8 EchoMode);
+BOOL BaseconIsReadingLine(VOID);

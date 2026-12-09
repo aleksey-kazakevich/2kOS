@@ -41,3 +41,6 @@ UINT32 ApicFormatDestination(UINT32 ApicId);
 BOOL ApicCpuSupportsX2Apic(VOID);
 
 SysDevice *ApicRegisterSysDevice(VOID);
+
+/* Enable x2APIC on the current CPU. Called from ApEntry() on APs. */
+VOID ApicEnableX2ApicLocal(VOID);

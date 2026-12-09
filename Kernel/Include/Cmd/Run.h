@@ -4,4 +4,4 @@
 #include <Cmd.h>
 
 INT CmdRunRegister(VOID);
-INT CmdRunHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdRunHandler(INT ArgC, CONST CHAR *ArgV[]);

@@ -28,7 +28,7 @@ STATIC UINT64 Rdrand64(VOID) {
     
     while (Retry--) {
         UINT8 Ok;
-        asm volatile(
+        asm VOLATILE(
             "rdrand %0; setc %1"
             : "=r"(Val), "=qm"(Ok)
             : : "cc"
@@ -40,13 +40,13 @@ STATIC UINT64 Rdrand64(VOID) {
 }
 
 VOID RngMemZero(VOID *Ptr, UINT32 Len) {
-    volatile UINT8 *P = (volatile UINT8 *)Ptr;
+    VOLATILE UINT8 *P = (VOLATILE UINT8 *)Ptr;
     while (Len--) {
         *P++ = 0;
     }
 }
 
-STATIC VOID AddEntropy(const UINT8 *Data, UINT32 Len) {
+STATIC VOID AddEntropy(CONST UINT8 *Data, UINT32 Len) {
     for (UINT32 I = 0; I < Len; I++) {
         GRng.Pool[GRng.PoolIdx] ^= Data[I];
         GRng.PoolIdx = (GRng.PoolIdx + 1) % sizeof(GRng.Pool);
@@ -65,12 +65,12 @@ STATIC VOID CollectEntropy(VOID) {
     }
     
     UINT64 StackPtr;
-    asm volatile("mov %%rsp, %0" : "=r"(StackPtr));
+    asm VOLATILE("mov %%rsp, %0" : "=r"(StackPtr));
     Entropy ^= StackPtr;
     AddEntropy((UINT8*)&Entropy, sizeof(Entropy));
     
     UINT64 Flags;
-    asm volatile("pushfq; popq %0" : "=r"(Flags));
+    asm VOLATILE("pushfq; popq %0" : "=r"(Flags));
     Entropy ^= Flags;
     AddEntropy((UINT8*)&Entropy, sizeof(Entropy));
 }

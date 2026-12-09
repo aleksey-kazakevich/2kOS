@@ -53,7 +53,7 @@ BOOL GdlIsInitialized(VOID) { return GGdlInitialized; }
  * Dirty tracking (per layer, short spinlock)
  * ========================================================================== */
 
-STATIC INLINE VOID GdlClipRect(const GdlLayer *L,
+STATIC INLINE VOID GdlClipRect(CONST GdlLayer *L,
                                 INT32 *X0, INT32 *Y0, INT32 *X1, INT32 *Y1) {
     if (*X0 < 0) *X0 = 0;
     if (*Y0 < 0) *Y0 = 0;
@@ -225,7 +225,7 @@ STATIC VOID GdlFlattenRect(GdlDevice *Dev,
     if (RootStride == 0) RootStride = Root->Mode.Width;
 
     for (UINT32 Row = 0; Row < H; Row++) {
-        const UINT32 *Src = Root->Buffer
+        CONST UINT32 *Src = Root->Buffer
             + (USIZE)((UINT32)Y0 + Row) * RootStride
             + (UINT32)X0;
         MemCpy(Out + (USIZE)Row * W, Src, (USIZE)W * sizeof(UINT32));
@@ -275,7 +275,7 @@ STATIC VOID GdlFlattenRect(GdlDevice *Dev,
                 UINT32 Cstride = Cur->Mode.Pitch / 4;
                 if (Cstride == 0) Cstride = Cur->Mode.Width;
                 for (INT32 Row = Iy0; Row < Iy1; Row++) {
-                    const UINT32 *SrcRow = Cur->Buffer
+                    CONST UINT32 *SrcRow = Cur->Buffer
                         + (UINT32)Row * Cstride + (UINT32)CurX;
                     UINT32 *DstRow = Out + (USIZE)(Row - Y0) * W
                                         + (UINT32)(Ix0 - X0);
@@ -418,7 +418,7 @@ STATIC GdlDevice *GdlPickBestLocked(VOID) {
     return Best;
 }
 
-INT GdlRegisterDevice(const CHAR *Name, const GdlMode *Mode,
+INT GdlRegisterDevice(CONST CHAR *Name, CONST GdlMode *Mode,
                       UINT32 Flags, GdlOps *Ops, VOID *Private) {
     if (!Name || !Mode || !Ops || !Ops->FillRect || !Ops->Blit) {
         RETURN(INCORRECT_VALUE);
@@ -491,7 +491,7 @@ INT GdlRegisterDevice(const CHAR *Name, const GdlMode *Mode,
     RETURN(SUCCESS);
 }
 
-GdlDevice *GdlFindDevice(const CHAR *Name) {
+GdlDevice *GdlFindDevice(CONST CHAR *Name) {
     if (!Name || !GGdlInitialized) return NULLPTR;
     UINTPTR F = SpinLockAcquireIrq(&GGdlLock);
     GdlDevice *R = NULLPTR;
@@ -538,7 +538,7 @@ INT GdlUnregisterDevice(GdlDevice *Dev) {
     RETURN(SUCCESS);
 }
 
-VOID GdlSetDevicePriority(const CHAR *Name, UINT32 Priority) {
+VOID GdlSetDevicePriority(CONST CHAR *Name, UINT32 Priority) {
     if (!Name) return;
     UINTPTR F = SpinLockAcquireIrq(&GGdlLock);
     ListHead *Pos;
@@ -559,7 +559,7 @@ VOID GdlSetDevicePriority(const CHAR *Name, UINT32 Priority) {
  * Layers
  * ========================================================================== */
 
-INT GdlCreateLayer(GdlDevice *Dev, UINT32 Index, const CHAR *Name) {
+INT GdlCreateLayer(GdlDevice *Dev, UINT32 Index, CONST CHAR *Name) {
     if (!Dev || Index >= GDL_MAX_LAYERS) RETURN(INCORRECT_VALUE);
     if (Dev->Layers[Index].Device) RETURN(ALREADY_EXISTS);
 
@@ -694,7 +694,7 @@ INT GdlFillRect(GdlLayer *Layer, INT32 X, INT32 Y,
 }
 
 INT GdlBlit(GdlLayer *Layer, INT32 X, INT32 Y,
-            UINT32 W, UINT32 H, const UINT32 *Src) {
+            UINT32 W, UINT32 H, CONST UINT32 *Src) {
     GdlLayer *L = GdlResolveLayer(Layer);
     if (!L || !Src) RETURN(INCORRECT_VALUE);
     if (!L->Enabled) RETURN(NO_OBJECT);
@@ -752,7 +752,7 @@ INT GdlClearLayer(GdlLayer *Layer, UINT32 Argb) {
 
 STATIC INT GdlBlitGlyph(GdlLayer *L, CHAR C, INT32 X, INT32 Y,
                         UINT32 FgArgb, UINT32 BgArgb) {
-    const UINT8 (*Glyph)[16] = FontGetGlyph(C);
+    CONST UINT8 (*Glyph)[16] = FontGetGlyph(C);
     if (!Glyph) return SUCCESS;
 
     UINT32 GlyphBuf[GDL_GLYPH_W * GDL_GLYPH_H];
@@ -772,7 +772,7 @@ INT GdlDrawChar(GdlLayer *Layer, CHAR C, INT32 X, INT32 Y,
     return GdlBlitGlyph(Layer, C, X, Y, FgArgb, BgArgb);
 }
 
-INT GdlDrawString(GdlLayer *Layer, const CHAR *Str,
+INT GdlDrawString(GdlLayer *Layer, CONST CHAR *Str,
                   INT32 X, INT32 Y, UINT32 FgArgb, UINT32 BgArgb) {
     if (!Str) RETURN(INCORRECT_VALUE);
     INT32 CurX = X, CurY = Y;
@@ -790,12 +790,12 @@ INT GdlDrawString(GdlLayer *Layer, const CHAR *Str,
  * Bitmaps
  * ========================================================================== */
 
-INT GdlDrawBitmap(GdlLayer *Layer, const UINT32 *Src,
+INT GdlDrawBitmap(GdlLayer *Layer, CONST UINT32 *Src,
                   UINT32 BmpW, UINT32 BmpH, INT32 X, INT32 Y) {
     return GdlBlit(Layer, X, Y, BmpW, BmpH, Src);
 }
 
-INT GdlDrawBitmapScaled(GdlLayer *Layer, const UINT32 *Src,
+INT GdlDrawBitmapScaled(GdlLayer *Layer, CONST UINT32 *Src,
                         UINT32 SrcW, UINT32 SrcH,
                         UINT32 DstW, UINT32 DstH,
                         INT32 X, INT32 Y) {
@@ -827,7 +827,7 @@ INT GdlDrawBitmapScaled(GdlLayer *Layer, const UINT32 *Src,
  * ========================================================================== */
 
 INT GdlCursorSet(GdlLayer *Layer, INT32 X, INT32 Y,
-                 UINT32 W, UINT32 H, const UINT32 *Argb) {
+                 UINT32 W, UINT32 H, CONST UINT32 *Argb) {
     GdlLayer *L = GdlResolveLayer(Layer);
     if (!L) RETURN(NO_OBJECT);
     if (!L->Buffer) RETURN(NO_OBJECT);
@@ -901,7 +901,7 @@ INT GdlCursorHide(GdlLayer *L) {
  * reserved for Fatal/early boot.
  * ========================================================================== */
 
-STATIC INLINE UINT32 SoftFbStride(const GdlMode *M) {
+STATIC INLINE UINT32 SoftFbStride(CONST GdlMode *M) {
     UINT32 S = M->Pitch / 4;
     if (S == 0) S = M->Width;
     return S;
@@ -929,23 +929,32 @@ STATIC INT SoftFbFillRect(GdlLayer *L, INT32 X, INT32 Y,
 }
 
 STATIC INT SoftFbBlit(GdlLayer *L, INT32 X, INT32 Y,
-                      UINT32 W, UINT32 H, const UINT32 *Src) {
+                      UINT32 W, UINT32 H, CONST UINT32 *Src) {
     if (!L || !L->Buffer || !Src) return INCORRECT_VALUE;
 
-    if (X < 0) { if ((INT32)W <= -X) return SUCCESS; W -= (UINT32)(-X); X = 0; }
-    if (Y < 0) { if ((INT32)H <= -Y) return SUCCESS; H -= (UINT32)(-Y); Y = 0; }
-    if ((UINT32)X >= L->Mode.Width)  return SUCCESS;
-    if ((UINT32)Y >= L->Mode.Height) return SUCCESS;
-    if ((UINT32)X + W > L->Mode.Width)  W = L->Mode.Width  - (UINT32)X;
-    if ((UINT32)Y + H > L->Mode.Height) H = L->Mode.Height - (UINT32)Y;
-    if (W == 0 || H == 0) return SUCCESS;
+    UINT32 SrcStride = W;   /* stride of the source bitmap, unchanged */
+    UINT32 DstX = (X < 0) ? 0 : (UINT32)X;
+    UINT32 DstY = (Y < 0) ? 0 : (UINT32)Y;
 
-    UINT32 Stride = SoftFbStride(&L->Mode);
-    for (UINT32 Row = 0; Row < H; Row++) {
-        UINT32 *Dst = L->Buffer + (UINT32)(Y + (INT32)Row) * Stride
-                                 + (UINT32)X;
-        const UINT32 *S = Src + (USIZE)Row * W;
-        for (UINT32 Col = 0; Col < W; Col++) {
+    UINT32 SrcX = (X < 0) ? (UINT32)(-X) : 0;
+    UINT32 SrcY = (Y < 0) ? (UINT32)(-Y) : 0;
+
+    if (SrcX >= W || SrcY >= H) return SUCCESS;
+    if (DstX >= L->Mode.Width || DstY >= L->Mode.Height) return SUCCESS;
+
+    UINT32 CopyW = W - SrcX;
+    UINT32 CopyH = H - SrcY;
+    if (DstX + CopyW > L->Mode.Width)  CopyW = L->Mode.Width  - DstX;
+    if (DstY + CopyH > L->Mode.Height) CopyH = L->Mode.Height - DstY;
+    if (CopyW == 0 || CopyH == 0) return SUCCESS;
+
+    UINT32 LStride = SoftFbStride(&L->Mode);
+
+    for (UINT32 Row = 0; Row < CopyH; Row++) {
+        UINT32 *Dst = L->Buffer + (DstY + Row) * LStride + DstX;
+        CONST UINT32 *S = Src + (USIZE)(SrcY + Row) * SrcStride + SrcX;
+
+        for (UINT32 Col = 0; Col < CopyW; Col++) {
             UINT32 Px = S[Col];
             UINT32 A  = (Px >> 24) & 0xFF;
             if (A == 0)   continue;
@@ -1015,7 +1024,7 @@ STATIC INT SoftFbPresent(GdlLayer *Root, BOOL FullRedraw) {
     UINT8  Bpp      = FB->BytesPerPixel;
 
     for (INT32 Row = Y0; Row < Y1; Row++) {
-        const UINT32 *Src = Dev->OutBuffer + (UINT32)Row * SrcStride + (UINT32)X0;
+        CONST UINT32 *Src = Dev->OutBuffer + (UINT32)Row * SrcStride + (UINT32)X0;
         UINT8 *Dst = DstBase + (USIZE)Row * DstPitch;
 
         switch (Bpp) {
@@ -1113,10 +1122,10 @@ INT GdlAttachSoftwareFramebuffer(VOID) {
         RETURN(DEVICE_ERROR);
     }
 
-    UINT32 Bg = 0xFF1E1E1E;
+    UINT32 Bg = 0xFF000000;
     UINT32 Fg = 0xFFE0E0E0;
     GdlFillRect(Root, 0, 0, M.Width, M.Height, Bg);
-    GdlDrawString(Root, "GDL initialised", 8, 8, Fg, Bg);
+    GdlDrawString(Root, "FRAMEBUFFER: OK", 8, 8, Fg, Bg);
     GdlMarkFullDirty(Root);
     GdlPresent(TRUE);
 

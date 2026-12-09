@@ -4,7 +4,7 @@
 #include <Types.h>
 
 typedef struct {
-    volatile UINT32 Locked;
+    VOLATILE UINT32 Locked;
 } SpinLock;
 
 STATIC INLINE VOID SpinLockInit(SpinLock *Lock) {
@@ -21,14 +21,14 @@ STATIC INLINE VOID SpinLockRelease(SpinLock *Lock) {
     __sync_lock_release(&Lock->Locked);
 }
 
-STATIC INLINE VOID SpinLockAcquireUINT32(volatile UINT32 *Lock) {
+STATIC INLINE VOID SpinLockAcquireUINT32(VOLATILE UINT32 *Lock) {
     while (__sync_lock_test_and_set(Lock, 1)) {
         while (*Lock) CpuPause();
     }
     __sync_synchronize();
 }
 
-STATIC INLINE VOID SpinLockReleaseUINT32(volatile UINT32 *Lock) {
+STATIC INLINE VOID SpinLockReleaseUINT32(VOLATILE UINT32 *Lock) {
     __sync_synchronize();
     __sync_lock_release(Lock);
 }

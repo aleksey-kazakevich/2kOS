@@ -327,7 +327,7 @@ STATIC INT Ps2ControllerInit(VOID) {
     Config = PS2_CONFIG_SYSTEM;
     Config &= ~(PS2_CONFIG_PORT1_DISABLE | PS2_CONFIG_PORT2_DISABLE);
     Config &= ~PS2_CONFIG_PORT1_CLOCK;
-    Config |= PS2_CONFIG_PORT1_TRANS;
+    Config &= ~PS2_CONFIG_PORT1_TRANS;
     
     Ps2WriteWithCommand(PS2_CMD_WRITE_CONFIG, Config);
     GPs2Controller.Config = Config;
@@ -340,6 +340,7 @@ STATIC INT Ps2ControllerInit(VOID) {
     
     RETURN(SUCCESS);
 }
+
 
 // ============================================================================
 // Public functions

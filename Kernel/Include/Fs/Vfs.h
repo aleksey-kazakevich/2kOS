@@ -45,13 +45,13 @@ struct VfsFile;
 
 // Operations with inodes (metadata)
 typedef struct VfsOperations {
-    INT (*Lookup)(struct VfsInode *Dir, const CHAR *Name, struct VfsInode **Result);
-    INT (*Create)(struct VfsInode *Dir, const CHAR *Name, UINT32 Mode, struct VfsInode **Result);
-    INT (*Unlink)(struct VfsInode *Dir, const CHAR *Name);
-    INT (*Mkdir)(struct VfsInode *Dir, const CHAR *Name, UINT32 Mode, struct VfsInode **Result);
-    INT (*Rmdir)(struct VfsInode *Dir, const CHAR *Name);
-    INT (*Rename)(struct VfsInode *OldDir, const CHAR *OldName, 
-                  struct VfsInode *NewDir, const CHAR *NewName);
+    INT (*Lookup)(struct VfsInode *Dir, CONST CHAR *Name, struct VfsInode **Result);
+    INT (*Create)(struct VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, struct VfsInode **Result);
+    INT (*Unlink)(struct VfsInode *Dir, CONST CHAR *Name);
+    INT (*Mkdir)(struct VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, struct VfsInode **Result);
+    INT (*Rmdir)(struct VfsInode *Dir, CONST CHAR *Name);
+    INT (*Rename)(struct VfsInode *OldDir, CONST CHAR *OldName, 
+                  struct VfsInode *NewDir, CONST CHAR *NewName);
     INT (*Chmod)(struct VfsInode *Inode, UINT32 Mode);
     INT (*Stat)(struct VfsInode *Inode, VOID *StatBuf);
     INT (*ReadDir)(struct VfsInode *Dir, UINT64 *Pos, CHAR *Name, 
@@ -65,7 +65,7 @@ typedef struct VfsOperations {
 // Operations with open files (data)
 typedef struct VfsFileOperations {
     INT (*Read)(struct VfsInode *Inode, UINT64 Offset, VOID *Buf, UINT32 Size, UINT32 *Read);
-    INT (*Write)(struct VfsInode *Inode, UINT64 Offset, const VOID *Buf, UINT32 Size, UINT32 *Written);
+    INT (*Write)(struct VfsInode *Inode, UINT64 Offset, CONST VOID *Buf, UINT32 Size, UINT32 *Written);
     INT (*Truncate)(struct VfsInode *Inode, UINT64 NewSize);
     INT (*Sync)(struct VfsInode *Inode);
 } VfsFileOperations;
@@ -155,55 +155,55 @@ VOID VfsInit(VOID);
 // File system registration
 INT VfsRegisterFs(FileSystem *Fs);
 
-const CHAR *VfsDetectFilesystemAt(Disk *Dev, UINT64 StartLba);
-const CHAR *VfsDetectFilesystem(Disk *Dev);
+CONST CHAR *VfsDetectFilesystemAt(Disk *Dev, UINT64 StartLba);
+CONST CHAR *VfsDetectFilesystem(Disk *Dev);
 
 // Mounting
-INT VfsMountEx(const char *FsName, Disk *Dev,
+INT VfsMountEx(CONST char *FsName, Disk *Dev,
                UINT64 StartLba, UINT64 SectorCount,
-               const CHAR *MountName, VfsInode **Root);
+               CONST CHAR *MountName, VfsInode **Root);
 /*
  * Same as VfsMountEx but does not change the current directory
  * after mounting. Useful for background mounts (USER.iso),
  * temporary mounts inside commands, and the root-mount pass.
  */
-INT VfsMountExNoCd(const char *FsName, Disk *Dev,
+INT VfsMountExNoCd(CONST char *FsName, Disk *Dev,
                    UINT64 StartLba, UINT64 SectorCount,
-                   const CHAR *MountName, VfsInode **Root);
+                   CONST CHAR *MountName, VfsInode **Root);
 /* Backwards-compatible wrapper: uses Dev->Name as the mount name. */
-INT VfsMount(const char *FsName, Disk *Dev,
+INT VfsMount(CONST char *FsName, Disk *Dev,
              UINT64 StartLba, UINT64 SectorCount, VfsInode **Root);
 INT VfsUnmount(VfsInode *Root);
-INT VfsUnmountDrive(const CHAR *DriveName);
+INT VfsUnmountDrive(CONST CHAR *DriveName);
 INT VfsListMountedDrives(CHAR *Buf, USIZE BufSize);
 
 // Path parsing: "SATA0::/folder/file" -> drive="SATA0", rel="/folder/file"
-INT VfsParsePath(const CHAR *Path, CHAR *DriveOut, CHAR *RelOut, USIZE OutSize);
+INT VfsParsePath(CONST CHAR *Path, CHAR *DriveOut, CHAR *RelOut, USIZE OutSize);
 
 // Path resolution
-INT VfsWalk(VfsInode *Dir, const CHAR *Path, VfsInode **Result);
-INT VfsWalkParent(VfsInode *Dir, const CHAR *Path, VfsInode **Parent, CHAR *Name);
-INT VfsLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result);
-INT VfsResolvePath(VfsInode *BaseDir, const CHAR *Path, 
+INT VfsWalk(VfsInode *Dir, CONST CHAR *Path, VfsInode **Result);
+INT VfsWalkParent(VfsInode *Dir, CONST CHAR *Path, VfsInode **Parent, CHAR *Name);
+INT VfsLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result);
+INT VfsResolvePath(VfsInode *BaseDir, CONST CHAR *Path, 
                    VfsInode **Parent, CHAR *Name, BOOL FollowLast);
 
 // File operations
-INT VfsOpen(VfsInode *Dir, const CHAR *Path, UINT32 Flags, VfsFile **File);
+INT VfsOpen(VfsInode *Dir, CONST CHAR *Path, UINT32 Flags, VfsFile **File);
 INT VfsClose(VfsFile *File);
 INT VfsRead(VfsFile *File, VOID *Buf, UINT32 Size, UINT32 *Read);
-INT VfsWrite(VfsFile *File, const VOID *Buf, UINT32 Size, UINT32 *Written);
+INT VfsWrite(VfsFile *File, CONST VOID *Buf, UINT32 Size, UINT32 *Written);
 INT VfsSeek(VfsFile *File, UINT64 Offset, INT Whence);
 
 // Directory operations
-INT VfsMkdir(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result);
-INT VfsRmdir(VfsInode *Dir, const CHAR *Path);
+INT VfsMkdir(VfsInode *Dir, CONST CHAR *Path, UINT32 Mode, VfsInode **Result);
+INT VfsRmdir(VfsInode *Dir, CONST CHAR *Path);
 INT VfsReadDir(VfsInode *Dir, UINT64 *Pos, CHAR *Name, UINT32 *NameLen, UINT32 *Type);
 
 // File management
-INT VfsCreate(VfsInode *Dir, const CHAR *Path, UINT32 Mode, VfsInode **Result);
-INT VfsUnlink(VfsInode *Dir, const CHAR *Path);
-INT VfsRename(VfsInode *OldDir, const CHAR *OldPath, 
-              VfsInode *NewDir, const CHAR *NewPath);
+INT VfsCreate(VfsInode *Dir, CONST CHAR *Path, UINT32 Mode, VfsInode **Result);
+INT VfsUnlink(VfsInode *Dir, CONST CHAR *Path);
+INT VfsRename(VfsInode *OldDir, CONST CHAR *OldPath, 
+              VfsInode *NewDir, CONST CHAR *NewPath);
 
 // Metadata
 INT VfsStat(VfsInode *Inode, VfsStats *Stat);
@@ -219,12 +219,27 @@ VOID VfsInodeUnref(VfsInode *Inode);
 INT VfsParent(VfsInode *Inode, VfsInode **Parent);
 
 // Current directory
-INT VfsCd(VfsInode **Dir, const CHAR *Path);
+INT VfsCd(VfsInode **Dir, CONST CHAR *Path);
 VOID VfsUpdateCurrentPath(VOID);
 INT VfsBuildPath(VfsInode *Inode, CHAR *Buffer, INT MaxLen);
 
 // Utility
-INT BuildCurrentPath(VfsInode *Dir, const CHAR *Component, CHAR *Out);
+INT BuildCurrentPath(VfsInode *Dir, CONST CHAR *Component, CHAR *Out);
 INT VfsGetPathDepth(VfsInode *Inode);
 
 INT VfsGetFirstDriveName(CHAR *Out, USIZE OutSize);
+
+/*
+ * Check whether the current task may access Inode with the given
+ * requested rights (bitmask: 4 = read, 2 = write, 1 = exec).
+ *
+ * Returns SUCCESS if allowed, PERMISSION_DENIED otherwise.
+ *
+ * This is the single gate that every VFS entry point (open, create,
+ * unlink, mkdir, rmdir, rename, chmod, chown, ...) must consult
+ * before touching the inode. It implements the standard Unix model:
+ *   - root (Euid == 0) bypasses read/write, exec still needs an x bit
+ *   - owner / group / other bits from IMode
+ *   - group membership via CredInGroup()
+ */
+INT VfsCheckAccess(VfsInode *Inode, UINT32 Want);

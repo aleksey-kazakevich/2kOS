@@ -23,7 +23,7 @@
  * sudo call is denied. Root bypasses sudoers entirely.
  */
 
-INT CmdSudoHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdSudoHandler(INT ArgC, CONST CHAR *ArgV[]) {
     if (ArgC < 2) {
         StdErrPrintf("usage: sudo <command> [args...]\n");
         return -1;
@@ -54,7 +54,7 @@ INT CmdSudoHandler(INT ArgC, const CHAR *ArgV[]) {
     }
 
     if (Allowed == SUDOERS_ALLOW) {
-        const User *Self = UserFindByUid(SessionUid);
+        CONST User *Self = UserFindByUid(SessionUid);
         if (!Self) {
             StdErrPrintf("sudo: session user (uid=%u) not found\n",
                           SessionUid);
@@ -68,7 +68,7 @@ INT CmdSudoHandler(INT ArgC, const CHAR *ArgV[]) {
 
         INT Rc = UserCheckPassword(Self->Name, PassBuf);
 
-        volatile UINT8 *V = (volatile UINT8 *)PassBuf;
+        VOLATILE UINT8 *V = (VOLATILE UINT8 *)PassBuf;
         for (USIZE I = 0; I < sizeof(PassBuf); I++) V[I] = 0;
 
         if (Rc != SUCCESS) {

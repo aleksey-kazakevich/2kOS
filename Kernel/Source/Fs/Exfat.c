@@ -16,7 +16,7 @@ STATIC INT ExfatReadSectors(ExfatContext *Ctx, UINT64 Sector, UINT32 Count, VOID
     return Ctx->Disk->Read(Ctx->Disk, Ctx->StartLba + Sector, Count, Buf);
 }
 
-STATIC INT ExfatWriteSectors(ExfatContext *Ctx, UINT64 Sector, UINT32 Count, const VOID *Buf) {
+STATIC INT ExfatWriteSectors(ExfatContext *Ctx, UINT64 Sector, UINT32 Count, CONST VOID *Buf) {
     return Ctx->Disk->Write(Ctx->Disk, Ctx->StartLba + Sector, Count, Buf);
 }
 
@@ -36,7 +36,7 @@ STATIC INT ExfatReadCluster(ExfatContext *Ctx, UINT32 Cluster, UINT8 *Buffer) {
     return Rc;
 }
 
-STATIC INT ExfatWriteCluster(ExfatContext *Ctx, UINT32 Cluster, const UINT8 *Buffer) {
+STATIC INT ExfatWriteCluster(ExfatContext *Ctx, UINT32 Cluster, CONST UINT8 *Buffer) {
     if (Cluster < 2) return -1;
     
     UINT64 Sector = Ctx->ClusterHeapStart / Ctx->BytesPerSector + 
@@ -54,7 +54,7 @@ STATIC UINT32 ExfatNextCluster(ExfatContext *Ctx, UINT32 Cluster) {
 #define EXFAT_MAX_SECONDARY_COUNT     18
 #define EXFAT_MAX_DIR_CHAIN_ITER      4096
 
-STATIC UINT16 ExfatChecksumDirSet(const UINT8 *Entries, UINT8 SecondaryCount) {
+STATIC UINT16 ExfatChecksumDirSet(CONST UINT8 *Entries, UINT8 SecondaryCount) {
     UINT16 Sum = 0;
     UINT32 Bytes = (UINT32)(SecondaryCount + 1) * EXFAT_DIR_SLOT_SIZE;
     UINT32 I;
@@ -65,7 +65,7 @@ STATIC UINT16 ExfatChecksumDirSet(const UINT8 *Entries, UINT8 SecondaryCount) {
     return Sum;
 }
 
-STATIC UINT8 ExfatSecondaryCountForName(const CHAR *Name) {
+STATIC UINT8 ExfatSecondaryCountForName(CONST CHAR *Name) {
     UINT32 Len = StrLen(Name);
     UINT8 NameEntries = (UINT8)((Len + 14) / 15);
 
@@ -75,7 +75,7 @@ STATIC UINT8 ExfatSecondaryCountForName(const CHAR *Name) {
     return (UINT8)(NameEntries + 1);
 }
 
-STATIC UINT8 ExfatDirSlotsNeeded(const CHAR *Name) {
+STATIC UINT8 ExfatDirSlotsNeeded(CONST CHAR *Name) {
     return (UINT8)(1 + ExfatSecondaryCountForName(Name));
 }
 
@@ -199,7 +199,7 @@ STATIC UINT8 *ExfatFindFreeSlotsInBuf(UINT8 *Buf, UINT32 BufSize, UINT8 SlotsNee
     return NULLPTR;
 }
 
-STATIC INT ExfatFindOrMakeDirSlot(ExfatPrivate *DirPriv, const CHAR *Name,
+STATIC INT ExfatFindOrMakeDirSlot(ExfatPrivate *DirPriv, CONST CHAR *Name,
                                    UINT32 *OutCluster, UINT32 *OutEntry,
                                    UINT8 **OutBuf) {
     ExfatContext *Ctx = DirPriv->Exfat;
@@ -353,7 +353,7 @@ STATIC ExfatStreamEntry *ExfatFindStreamEntry(UINT8 *FilePtr, UINT8 SecondaryCou
  * VFS Operations
  * ============================================================================ */
 
-STATIC INT ExfatLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
+STATIC INT ExfatLookup(VfsInode *Dir, CONST CHAR *Name, VfsInode **Result) {
     ExfatPrivate *DirPriv;
     ExfatContext *Ctx;
     UINT32 Cluster;
@@ -454,7 +454,7 @@ STATIC INT ExfatLookup(VfsInode *Dir, const CHAR *Name, VfsInode **Result) {
     return Ret;
 }
 
-STATIC INT ExfatCreate(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **Result) {
+STATIC INT ExfatCreate(VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, VfsInode **Result) {
     ExfatPrivate *DirPriv;
     ExfatContext *Ctx;
     VfsInode *Existing;
@@ -568,7 +568,7 @@ STATIC INT ExfatCreate(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **
     return 0;
 }
 
-STATIC INT ExfatUnlink(VfsInode *Dir, const CHAR *Name) {
+STATIC INT ExfatUnlink(VfsInode *Dir, CONST CHAR *Name) {
     if (!Dir || !Name) return -1;
     if (Dir->IMode != FT_DIR) return -1;
     
@@ -624,15 +624,15 @@ STATIC INT ExfatUnlink(VfsInode *Dir, const CHAR *Name) {
     return 0;
 }
 
-STATIC INT ExfatMkdir(VfsInode *Dir, const CHAR *Name, UINT32 Mode, VfsInode **Result) {
+STATIC INT ExfatMkdir(VfsInode *Dir, CONST CHAR *Name, UINT32 Mode, VfsInode **Result) {
     return ExfatCreate(Dir, Name, FT_DIR, Result);
 }
 
-STATIC INT ExfatRmdir(VfsInode *Dir, const CHAR *Name) {
+STATIC INT ExfatRmdir(VfsInode *Dir, CONST CHAR *Name) {
     return ExfatUnlink(Dir, Name);
 }
 
-STATIC INT ExfatRename(VfsInode *OldDir, const CHAR *OldName, VfsInode *NewDir, const CHAR *NewName) {
+STATIC INT ExfatRename(VfsInode *OldDir, CONST CHAR *OldName, VfsInode *NewDir, CONST CHAR *NewName) {
     if (!OldDir || !OldName || !NewDir || !NewName) return -1;
     
     ExfatPrivate *OldPriv = (ExfatPrivate*)OldDir->IPrivate;
@@ -769,7 +769,7 @@ STATIC INT ExfatRead(VfsInode *Inode, UINT64 Offset, VOID *Buf, UINT32 Size, UIN
 
 INT ExfatSync(VfsInode *Inode);
 
-STATIC INT ExfatWrite(VfsInode *Inode, UINT64 Offset, const VOID *Buf, UINT32 Size, UINT32 *Written) {
+STATIC INT ExfatWrite(VfsInode *Inode, UINT64 Offset, CONST VOID *Buf, UINT32 Size, UINT32 *Written) {
     ExfatPrivate *Priv = (ExfatPrivate*)Inode->IPrivate;
     ExfatContext *Ctx = Priv->Exfat;
     
@@ -777,7 +777,7 @@ STATIC INT ExfatWrite(VfsInode *Inode, UINT64 Offset, const VOID *Buf, UINT32 Si
     if (Size == 0) return 0;
     
     UINT32 ClusterSize = Ctx->BytesPerCluster;
-    const UINT8 *Buffer = (const UINT8*)Buf;
+    CONST UINT8 *Buffer = (CONST UINT8*)Buf;
     UINT32 ToWrite = Size;
     UINT32 Done = 0;
     

@@ -29,7 +29,7 @@ typedef struct IoapicDevice {
     UINT32 GsiBase;
     UINT32 Version;
     UINT32 MaxRedir;
-    volatile VOID *VirtAddr;
+    VOLATILE VOID *VirtAddr;
     BOOL Enabled;
 } IoapicDevice;
 

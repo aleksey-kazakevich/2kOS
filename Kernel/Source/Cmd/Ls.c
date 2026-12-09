@@ -11,14 +11,14 @@ STATIC VOID CmdLsPrintHelp(VOID) {
     StdOutPrintf("Usage: ls [path]\n");
 }
 
-INT CmdLsHandler(INT ArgC, const CHAR *ArgV[]) {
+INT CmdLsHandler(INT ArgC, CONST CHAR *ArgV[]) {
     VfsInode *Dir;
     UINT64 Pos = 0;
     CHAR Name[256];
     UINT32 NameLen;
     UINT32 Type;
     INT Count = 0;
-    const CHAR *Path = NULLPTR;
+    CONST CHAR *Path = NULLPTR;
 
     // Parsim argument (path only, no options — for now)
     for (INT I = 1; I < ArgC; I++) {

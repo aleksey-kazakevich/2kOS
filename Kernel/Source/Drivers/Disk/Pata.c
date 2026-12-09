@@ -31,8 +31,8 @@
  * GLOBAL STATE
  * ============================================================================ */
 
-STATIC volatile PataDrive *PrimaryIrqDrive = NULLPTR;
-STATIC volatile PataDrive *SecondaryIrqDrive = NULLPTR;
+STATIC VOLATILE PataDrive *PrimaryIrqDrive = NULLPTR;
+STATIC VOLATILE PataDrive *SecondaryIrqDrive = NULLPTR;
 
 STATIC PataRequest *PrimaryRequestQueue = NULLPTR;
 STATIC PataRequest *PrimaryRequestTail = NULLPTR;
@@ -120,7 +120,7 @@ STATIC VOID SelectDeviceAndDelay(UINT16 Base, UINT16 Ctrl,
     IoDelay(Ctrl);
 }
 
-STATIC UINT64 IdentWordsToUINT64(const UINT16 Ident[256], INT W) {
+STATIC UINT64 IdentWordsToUINT64(CONST UINT16 Ident[256], INT W) {
     UINT64 V = 0;
     V |= (UINT64)Ident[W + 0];
     V |= (UINT64)Ident[W + 1] << 16;
@@ -129,7 +129,7 @@ STATIC UINT64 IdentWordsToUINT64(const UINT16 Ident[256], INT W) {
     return V;
 }
 
-STATIC INLINE INT IsAligned2(const VOID *Ptr) {
+STATIC INLINE INT IsAligned2(CONST VOID *Ptr) {
     return (((UINTPTR)Ptr) & 1u) == 0;
 }
 
@@ -317,11 +317,11 @@ STATIC INT PataPioReadSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, VOID *
     RETURN(SUCCESS);
 }
 
-STATIC INT PataPioWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, const VOID *Buffer) {
+STATIC INT PataPioWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, CONST VOID *Buffer) {
     if (!Drive || !Buffer || Count == 0)
         RETURN(DEVICE_INVALID);
 
-    const UINT8 *UserBuf = (const UINT8 *)Buffer;
+    CONST UINT8 *UserBuf = (CONST UINT8 *)Buffer;
     UINT16 TmpSectorWords[256];
     UINT32 Remaining = Count;
 
@@ -343,7 +343,7 @@ STATIC INT PataPioWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, const
         if (WaitDrqOrErr(Drive->BasePort, Drive->CtrlPort, PATA_POLL_TIMEOUT_MS) != SUCCESS)
             RETURN(DEVICE_ERROR);
 
-        const UINT16 *Src = (const UINT16 *)(UserBuf + (Count - Remaining) * 512);
+        CONST UINT16 *Src = (CONST UINT16 *)(UserBuf + (Count - Remaining) * 512);
         if (IsAligned2(Src)) {
             for (INT I = 0; I < 256; I++)
                 Outw(Drive->BasePort + PATA_DATA, Src[I]);
@@ -371,7 +371,7 @@ STATIC INT PataPioWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, const
  * ATAPI HELPERS
  * ============================================================================ */
 
-STATIC VOID AtapiWriteCdb(UINT16 Base, const UINT8 *Cdb, UINT32 Len) {
+STATIC VOID AtapiWriteCdb(UINT16 Base, CONST UINT8 *Cdb, UINT32 Len) {
     for (UINT32 I = 0; I + 1 < Len; I += 2) {
         UINT16 Word = (UINT16)Cdb[I] | ((UINT16)Cdb[I + 1] << 8);
         Outw(Base + PATA_DATA, Word);
@@ -391,7 +391,7 @@ STATIC VOID AtapiReadBytes(UINT16 Base, UINT8 *Out, UINT32 ByteCount) {
     }
 }
 
-STATIC VOID AtapiWriteBytes(UINT16 Base, const UINT8 *In, UINT32 ByteCount) {
+STATIC VOID AtapiWriteBytes(UINT16 Base, CONST UINT8 *In, UINT32 ByteCount) {
     UINT32 WordCount = ByteCount / 2;
     for (UINT32 I = 0; I < WordCount; I++) {
         UINT16 W = (UINT16)In[I * 2] | ((UINT16)In[I * 2 + 1] << 8);
@@ -402,9 +402,9 @@ STATIC VOID AtapiWriteBytes(UINT16 Base, const UINT8 *In, UINT32 ByteCount) {
     }
 }
 
-INT ATTRIBUTE(noinline) PataAtapiPacketEx(PataDrive *Drive, const UINT8 *Cdb,
+INT ATTRIBUTE(noinline) PataAtapiPacketEx(PataDrive *Drive, CONST UINT8 *Cdb,
                              UINT32 ReadBytes, VOID *ReadBuf,
-                             UINT32 WriteBytes, const VOID *WriteBuf,
+                             UINT32 WriteBytes, CONST VOID *WriteBuf,
                              UINT8 *SenseOut) {
     if (!Drive || !Cdb) RETURN(DEVICE_INVALID);
     if (Drive->Type != PATA_TYPE_ATAPI) RETURN(DEVICE_INVALID);
@@ -501,7 +501,7 @@ INT ATTRIBUTE(noinline) PataAtapiPacketEx(PataDrive *Drive, const UINT8 *Cdb,
 
     /* 10. Write: waiting for DRQ, writing data */
     if (WriteBytes > 0) {
-        const UINT8 *In = (const UINT8 *)WriteBuf;
+        CONST UINT8 *In = (CONST UINT8 *)WriteBuf;
         UINT32 Remaining = WriteBytes;
 
         while (Remaining > 0) {
@@ -535,7 +535,7 @@ INT ATTRIBUTE(noinline) PataAtapiPacketEx(PataDrive *Drive, const UINT8 *Cdb,
 }
 
 /* Simplified wrapper for reading commands */
-INT ATTRIBUTE(noinline) PataAtapiPacket(PataDrive *Drive, const UINT8 *Cdb,
+INT ATTRIBUTE(noinline) PataAtapiPacket(PataDrive *Drive, CONST UINT8 *Cdb,
                            UINT32 ReadBytes, VOID *ReadBuf,
                            UINT8 *SenseOut) {
     return PataAtapiPacketEx(Drive, Cdb, ReadBytes, ReadBuf,
@@ -1019,7 +1019,7 @@ INT PataReadSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
 }
 
 INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
-                          const VOID *Buffer, PataRequest *Req) {
+                          CONST VOID *Buffer, PataRequest *Req) {
     if (!Drive || !Buffer || !Req || Count == 0)
         RETURN(DEVICE_INVALID);
 
@@ -1053,7 +1053,7 @@ INT PataWriteSectorsAsync(PataDrive *Drive, UINT64 Lba, UINT32 Count,
     Result = PataDmaTransfer(Drive, Req);
     if (Result != 0) {
         PataRemoveFromQueue(Drive, Req);
-        Req->Result = PataPioReadSectors(Drive, Lba, Count, Buffer);
+        Req->Result = PataPioReadSectors(Drive, Lba, Count, (VOID *)Buffer);
         Req->Completed = TRUE;
         return Req->Result;
     }
@@ -1148,7 +1148,7 @@ INT PataReadSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, VOID *Buffer) {
     return PataWaitRequest(&Req, PATA_DMA_TIMEOUT_MS);
 }
 
-INT PataWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, const VOID *Buffer) {
+INT PataWriteSectors(PataDrive *Drive, UINT64 Lba, UINT32 Count, CONST VOID *Buffer) {
     if (!Drive || !Buffer || Count == 0)
         RETURN(DEVICE_INVALID);
 
@@ -1360,7 +1360,7 @@ STATIC INT PataReadWrapper(Disk *Disk, UINT64 Lba, UINT32 Count, VOID *Buffer) {
     return PataReadSectors(Drive, Lba, Count, Buffer);
 }
 
-STATIC INT PataWriteWrapper(Disk *Disk, UINT64 Lba, UINT32 Count, const VOID *Buffer) {
+STATIC INT PataWriteWrapper(Disk *Disk, UINT64 Lba, UINT32 Count, CONST VOID *Buffer) {
     if (!Disk || !Disk->DriverData) return DEVICE_INVALID;
     PataDrive *Drive = (PataDrive *)Disk->DriverData;
     return PataWriteSectors(Drive, Lba, Count, Buffer);

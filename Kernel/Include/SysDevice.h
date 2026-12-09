@@ -101,13 +101,13 @@ typedef VOID (*SysDeviceVisitor)(SysDevice *Dev, VOID *UserData);
 VOID SysDeviceInit(VOID);
 
 // Create a root device (usually only one "/").
-SysDevice *SysDeviceCreateRoot(const CHAR *Name);
+SysDevice *SysDeviceCreateRoot(CONST CHAR *Name);
 
 // Create a device with a parent. It is automatically added to the tree.
 // The Id and AddTick are assigned automatically.
 SysDevice *SysDeviceCreate(SysDevice *Parent,
-                           const CHAR *Name,
-                           const CHAR *Description,
+                           CONST CHAR *Name,
+                           CONST CHAR *Description,
                            SysDeviceType Type);
 
 // Delete the device (and all children). Frees up memory.
@@ -115,7 +115,7 @@ SysDevice *SysDeviceCreate(SysDevice *Parent,
 VOID SysDeviceDestroy(SysDevice *Dev);
 
 // Find it by name (across the entire tree).
-SysDevice *SysDeviceFind(const CHAR *Name);
+SysDevice *SysDeviceFind(CONST CHAR *Name);
 
 // Find by ID.
 SysDevice *SysDeviceFindById(UINT32 Id);
@@ -127,8 +127,8 @@ VOID SysDeviceWalk(SysDeviceVisitor Visitor, VOID *UserData);
 VOID SysDeviceWalkFrom(SysDevice *Root, SysDeviceVisitor Visitor, VOID *UserData);
 
 VOID SysDeviceSetState(SysDevice *Dev, SysDeviceState State);
-const CHAR *SysDeviceStateToString(SysDeviceState State);
-const CHAR *SysDeviceTypeToString(SysDeviceType Type);
+CONST CHAR *SysDeviceStateToString(SysDeviceState State);
+CONST CHAR *SysDeviceTypeToString(SysDeviceType Type);
 
 // Link the driver. Returns SUCCESS if ok.
 INT SysDeviceBindDriver(SysDevice *Dev, KDriver *Driver);
@@ -145,14 +145,14 @@ INT SysDeviceAddResource(SysDevice *Dev, SysDeviceResType Type,
 // Find a resource by type. Returns the index or -1.
 INT SysDeviceFindResource(SysDevice *Dev, SysDeviceResType Type);
 
-const CHAR *SysDeviceResTypeToString(SysDeviceResType Type);
+CONST CHAR *SysDeviceResTypeToString(SysDeviceResType Type);
 
-VOID SysDeviceSetProp(SysDevice *Dev, const CHAR *Name, const CHAR *Value);
-VOID SysDeviceSetPropU32(SysDevice *Dev, const CHAR *Name, UINT32 Value);
-VOID SysDeviceSetPropU64(SysDevice *Dev, const CHAR *Name, UINT64 Value);
-VOID SysDeviceSetPropHex(SysDevice *Dev, const CHAR *Name, UINT64 Value);
+VOID SysDeviceSetProp(SysDevice *Dev, CONST CHAR *Name, CONST CHAR *Value);
+VOID SysDeviceSetPropU32(SysDevice *Dev, CONST CHAR *Name, UINT32 Value);
+VOID SysDeviceSetPropU64(SysDevice *Dev, CONST CHAR *Name, UINT64 Value);
+VOID SysDeviceSetPropHex(SysDevice *Dev, CONST CHAR *Name, UINT64 Value);
 
-const CHAR *SysDeviceGetProp(SysDevice *Dev, const CHAR *Name);
+CONST CHAR *SysDeviceGetProp(SysDevice *Dev, CONST CHAR *Name);
 
 UINT32 SysDeviceGetCount(VOID);
 SysDevice *SysDeviceGetRoot(VOID);

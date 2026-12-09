@@ -1,6 +1,7 @@
 #include <Drivers/Ps2/Ps2Keyboard.h>
 #include <Drivers/Ps2/Ps2Mouse.h>
 #include <Drivers/Ps2/Ps2.h>
+#include <Asm/Hypervisor.h>
 #include <Lib/String.h>
 #include <Time/Timer.h>
 #include <Io/StdOut.h>
@@ -21,7 +22,7 @@
 // ============================================================================
 
 // Character table for normal mode (without Shift) - SET 1
-STATIC const CHAR GSet1Lower[256] = {
+STATIC CONST CHAR GSet1Lower[256] = {
     // 0x00-0x0F
     [0x01] = 27,    // ESC
     [0x02] = '1',
@@ -97,7 +98,7 @@ STATIC const CHAR GSet1Lower[256] = {
 };
 
 // Symbol table with Shift - SET 1
-STATIC const CHAR GSet1Upper[256] = {
+STATIC CONST CHAR GSet1Upper[256] = {
     // 0x00-0x0F
     [0x01] = 27,    // ESC
     [0x02] = '!',
@@ -198,8 +199,8 @@ STATIC Ps2KeyboardState GPs2 = {0};
 
 STATIC struct {
     KeyEvent Events[PS2_KEY_QUEUE_SIZE];
-    volatile UINT32 Head;
-    volatile UINT32 Tail;
+    VOLATILE UINT32 Head;
+    VOLATILE UINT32 Tail;
 } GPs2KeyQueue = {0};
 
 // ============================================================================
@@ -225,7 +226,7 @@ STATIC VOID Ps2KeyboardResetModifiers(VOID);
 // QUEUE FUNCTIONS
 // ============================================================================
 
-STATIC BOOL Ps2KeyQueuePush(const KeyEvent *Event) {
+STATIC BOOL Ps2KeyQueuePush(CONST KeyEvent *Event) {
     UINT32 Next = (GPs2KeyQueue.Head + 1) % PS2_KEY_QUEUE_SIZE;
     if (Next == GPs2KeyQueue.Tail) {
         GPs2.ErrorCount++;
@@ -386,7 +387,7 @@ STATIC CHAR ScanCodeToAscii(UINT8 ScanCode, BOOL Pressed, UINT8 Modifiers) {
         }
     }
 
-    const CHAR *Table = (Modifiers & MOD_SHIFT) ? GSet1Upper : GSet1Lower;
+    CONST CHAR *Table = (Modifiers & MOD_SHIFT) ? GSet1Upper : GSet1Lower;
     CHAR Ascii = Table[ScanCode];
     if (Ascii == 0) return 0;
 
@@ -458,23 +459,28 @@ VOID Ps2HandleScanByte(UINT8 Byte) {
 // ============================================================================
 
 VOID Ps2KeyboardHandleIRQ(VOID) {
-    while (Inb(PS2_PORT_STATUS) & PS2_STATUS_OUTPUT_FULL) {
+    INT LoopLimit = 10000; 
+    
+    if (HypervisorIs(HYPERVISOR_QEMU_TCG) || HypervisorIs(HYPERVISOR_QEMU_KVM)) {
+        LoopLimit = 4; 
+    }
+
+    while ((Inb(PS2_PORT_STATUS) & PS2_STATUS_OUTPUT_FULL) && (LoopLimit-- > 0)) {
         UINT8 Status = Inb(PS2_PORT_STATUS);
         UINT8 Byte = Inb(PS2_PORT_DATA);
 
         if (Status & PS2_STATUS_AUXB) {
-            // This is a byte from the mouse — we give it to the mouse handler.
             Ps2MouseHandleByte(Byte);
         } else {
-            // Our byte
             Ps2HandleScanByte(Byte);
         }
     }
 
     HalIrqEoi();
     Ps2KeyboardDispatchEvents();
-    Ps2MouseDispatchEvents();   // ← suddenly we processed mouse bytes
+    Ps2MouseDispatchEvents();
 }
+
 
 // ============================================================================
 // PUBLIC API
@@ -681,6 +687,7 @@ EXTERN(VOID, Ps2KeyboardIrq());
 INT Ps2KeyboardInit(VOID) {
     UINT32 Gsi, Flags;
     INT Result;
+    UINT8 Config = 0;
     
     if (GPs2.Initialized) {
         RETURN(SUCCESS);
@@ -706,8 +713,8 @@ INT Ps2KeyboardInit(VOID) {
     
     TimerMdelay(100);
 
-    StdOutPrintf("ps2kbd: disabling translation for setup...\n");
-    UINT8 Config = Ps2ReadWithCommand(PS2_CMD_READ_CONFIG);
+    StdOutPrintf("ps2kbd: disabling hardware translation for setup...\n");
+    Config = Ps2ReadWithCommand(PS2_CMD_READ_CONFIG);
     Config &= ~PS2_CONFIG_PORT1_TRANS;
     Ps2WriteWithCommand(PS2_CMD_WRITE_CONFIG, Config);
     TimerMdelay(20);
@@ -744,7 +751,7 @@ INT Ps2KeyboardInit(VOID) {
     
     TimerMdelay(20);
     
-    StdOutPrintf("ps2kbd: enabling hardware translation (Set 2 -> Set 1)...\n");
+    StdOutPrintf("ps2kbd: re-enabling hardware translation (Set 2 -> Set 1)...\n");
     Config = Ps2ReadWithCommand(PS2_CMD_READ_CONFIG);
     Config |= PS2_CONFIG_PORT1_TRANS;
     Ps2WriteWithCommand(PS2_CMD_WRITE_CONFIG, Config);
@@ -799,6 +806,7 @@ INT Ps2KeyboardInit(VOID) {
     
     RETURN(SUCCESS);
 }
+
 
 SysDevice *Ps2KeyboardRegisterSysDevice(VOID) {
     if (!GPs2.Initialized) return NULLPTR;

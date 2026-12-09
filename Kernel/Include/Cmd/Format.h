@@ -3,4 +3,4 @@
 #include <Cmd.h>
 
 INT CmdFormatRegister(VOID);
-INT CmdFormatHandler(INT ArgC, const CHAR *ArgV[]);
+INT CmdFormatHandler(INT ArgC, CONST CHAR *ArgV[]);

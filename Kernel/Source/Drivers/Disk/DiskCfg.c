@@ -11,12 +11,11 @@
 /* ============================================================================
  * INTERNAL HELPERS
  * ============================================================================ */
-
 STATIC INLINE BOOL DiskCfg_IsSpace(CHAR C) {
     return C == ' ' || C == '\t' || C == '\r';
 }
 
-STATIC USIZE DiskCfg_TrimRight(const CHAR *S, USIZE Len) {
+STATIC USIZE DiskCfg_TrimRight(CONST CHAR *S, USIZE Len) {
     while (Len > 0) {
         CHAR C = S[Len - 1];
         if (C == '\n' || C == '\r' || C == ' ' || C == '\t') Len--;
@@ -25,11 +24,10 @@ STATIC USIZE DiskCfg_TrimRight(const CHAR *S, USIZE Len) {
     return Len;
 }
 
-STATIC BOOL DiskCfg_ParseKV(const CHAR *Line, USIZE Len,
-                             CHAR *Key, USIZE KeyMax,
-                             CHAR *Val, USIZE ValMax) {
+STATIC BOOL DiskCfg_ParseKV(CONST CHAR *Line, USIZE Len,
+                            CHAR *Key, USIZE KeyMax,
+                            CHAR *Val, USIZE ValMax) {
     USIZE I = 0, K = 0, V = 0;
-
     while (I < Len && DiskCfg_IsSpace(Line[I])) I++;
     while (I < Len && Line[I] != '=' && K < KeyMax - 1) {
         if (DiskCfg_IsSpace(Line[I])) { I++; continue; }
@@ -39,7 +37,6 @@ STATIC BOOL DiskCfg_ParseKV(const CHAR *Line, USIZE Len,
     if (I >= Len || Line[I] != '=') return FALSE;
     I++;
     while (I < Len && DiskCfg_IsSpace(Line[I])) I++;
-
     if (I < Len && Line[I] == '"') {
         I++;
         while (I < Len && Line[I] != '"' && V < ValMax - 1)
@@ -56,10 +53,8 @@ STATIC BOOL DiskCfg_ParseKV(const CHAR *Line, USIZE Len,
 /* ============================================================================
  * PARSE / SERIALIZE
  * ============================================================================ */
-
-INT DiskCfgParse(const CHAR *Buf, USIZE Len, DiskCfg *Out) {
+INT DiskCfgParse(CONST CHAR *Buf, USIZE Len, DiskCfg *Out) {
     if (!Buf || !Out) RETURN(INCORRECT_VALUE);
-
     MemSet(Out, 0, sizeof(DiskCfg));
     Out->Version = DISKCFG_VERSION;
 
@@ -69,7 +64,6 @@ INT DiskCfgParse(const CHAR *Buf, USIZE Len, DiskCfg *Out) {
         while (Pos < Len && Buf[Pos] != '\n') Pos++;
         USIZE LineLen = DiskCfg_TrimRight(Buf + Start, Pos - Start);
         Pos++;
-
         if (LineLen == 0) continue;
         if (Buf[Start] == '#') continue;
 
@@ -88,34 +82,30 @@ INT DiskCfgParse(const CHAR *Buf, USIZE Len, DiskCfg *Out) {
             Out->IsRoot = (AToI(Val) != 0);
         }
     }
-
     Out->Valid = TRUE;
     RETURN(SUCCESS);
 }
 
-INT DiskCfgSerialize(const DiskCfg *Cfg, CHAR *Buf, USIZE BufSize) {
+INT DiskCfgSerialize(CONST DiskCfg *Cfg, CHAR *Buf, USIZE BufSize) {
     if (!Cfg || !Buf || BufSize < 64) RETURN(INCORRECT_VALUE);
-
     INT N = SnPrintf(Buf, BufSize,
-        "# disk.cfg - do not edit manually\n"
-        "version=%u\n"
-        "id=%s\n"
-        "disk_name=\"%s\"\n"
-        "is_root=%u\n",
-        Cfg->Version ? Cfg->Version : DISKCFG_VERSION,
-        Cfg->Id[0] ? Cfg->Id : "",
-        Cfg->Name[0] ? Cfg->Name : "",
-        Cfg->IsRoot ? 1 : 0);
-
+                     "# disk.cfg - do not edit manually\n"
+                     "version=%u\n"
+                     "id=%s\n"
+                     "disk_name=\"%s\"\n"
+                     "is_root=%u\n",
+                     Cfg->Version ? Cfg->Version : DISKCFG_VERSION,
+                     Cfg->Id[0] ? Cfg->Id : "",
+                     Cfg->Name[0] ? Cfg->Name : "",
+                     Cfg->IsRoot ? 1 : 0);
     RETURN(N);
 }
 
 /* ============================================================================
  * PERSISTENT ID
  * ============================================================================ */
-
-STATIC VOID DiskCfg_HexEncode(const UINT8 *Data, USIZE Len, char *Out) {
-    STATIC const char Hex[] = "0123456789abcdef";
+STATIC VOID DiskCfg_HexEncode(CONST UINT8 *Data, USIZE Len, char *Out) {
+    STATIC CONST char Hex[] = "0123456789abcdef";
     for (USIZE I = 0; I < Len; I++) {
         Out[I * 2]     = Hex[Data[I] >> 4];
         Out[I * 2 + 1] = Hex[Data[I] & 0xF];
@@ -169,26 +159,31 @@ VOID DiskCfgComputeId(Disk *D, UINT64 StartLba, UINT64 SectorCount,
 }
 
 /* ============================================================================
- * READ VOLUME — via temporary VfsMount
+ * READ VOLUME — via temporary VfsMount + direct file read
+ *
+ * ВАЖНО: на этом этапе загрузки user-space cfgparse ещё недоступен,
+ * поэтому читаем файл напрямую через VFS.
  * ============================================================================ */
-
-STATIC const CHAR *DiskCfg_FsKindToName(DiskCfgFsKind Fs) {
+STATIC CONST CHAR *DiskCfg_FsKindToName(DiskCfgFsKind Fs) {
     switch (Fs) {
-        case DISKCFG_FS_FAT32:   return "fat32";
-        case DISKCFG_FS_EXFAT:   return "exfat";
-        case DISKCFG_FS_ISO9660: return "iso9660";
-        default:                 return NULLPTR;
+    case DISKCFG_FS_FAT32:   return "fat32";
+    case DISKCFG_FS_EXFAT:   return "exfat";
+    case DISKCFG_FS_ISO9660: return "iso9660";
+    default:                 return NULLPTR;
     }
 }
 
-/* Temporary mount → read → unmount. Returns the contents of the file. */
-STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba, UINT64 SectorCount,
-                                      DiskCfgFsKind Fs,
-                                      UINT8 *Out, UINT32 OutSize, UINT32 *OutLen) {
-    const CHAR *FsName = DiskCfg_FsKindToName(Fs);
+/* Временное монтирование → чтение файла → размонтирование.
+ * Возвращает содержимое файла в Out. */
+STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba,
+                                     UINT64 SectorCount,
+                                     DiskCfgFsKind Fs,
+                                     UINT8 *Out, UINT32 OutSize,
+                                     UINT32 *OutLen) {
+    CONST CHAR *FsName = DiskCfg_FsKindToName(Fs);
     if (!FsName) RETURN(NOT_SUPPORTED);
 
-    /* Saving the CWD (VfsMount makes VfsCd) */
+    /* Сохраняем CWD (VfsMount делает VfsCd) */
     VfsInode *SavedCwd = VfsCurrentDir;
     if (SavedCwd) VfsInodeRef(SavedCwd);
     CHAR SavedPath[PATH_MAX];
@@ -210,9 +205,7 @@ STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba, UINT64 SectorCoun
         if (SavedCwd) {
             VfsInode *Cur = VfsCurrentDir;
             VfsCurrentDir = SavedCwd;
-            if (Cur && Cur != SavedCwd) {
-                VfsInodeUnref(Cur);
-            }
+            if (Cur && Cur != SavedCwd) VfsInodeUnref(Cur);
             StrnCpy(VfsCurrentPath, SavedPath, PATH_MAX - 1);
             StrnCpy(VfsCurrentDrive, SavedDrive, DRIVE_NAME_MAX - 1);
         }
@@ -222,15 +215,12 @@ STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba, UINT64 SectorCoun
     UINT32 Rd = 0;
     Rc = VfsRead(F, Out, OutSize, &Rd);
     VfsClose(F);
-
     VfsUnmount(Root);
 
     if (SavedCwd) {
         VfsInode *Cur = VfsCurrentDir;
         VfsCurrentDir = SavedCwd;
-	if (Cur && Cur != SavedCwd) {
-            VfsInodeUnref(Cur);
-    	}
+        if (Cur && Cur != SavedCwd) VfsInodeUnref(Cur);
         StrnCpy(VfsCurrentPath, SavedPath, PATH_MAX - 1);
         StrnCpy(VfsCurrentDrive, SavedDrive, DRIVE_NAME_MAX - 1);
     }
@@ -242,43 +232,39 @@ STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba, UINT64 SectorCoun
 INT DiskCfgReadVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
                       DiskCfgFsKind Fs, DiskCfg *Out) {
     if (!D || !Out) RETURN(INCORRECT_VALUE);
-
     MemSet(Out, 0, sizeof(DiskCfg));
     Out->FsKind = Fs;
 
     if (D->Type == DISK_TYPE_RAM) RETURN(NOT_FOUND);
-
     if (Fs != DISKCFG_FS_FAT32 && Fs != DISKCFG_FS_EXFAT)
         RETURN(NOT_SUPPORTED);
 
+    /* Читаем disk.cfg напрямую через VFS (без user-space cfgparse). */
     UINT8 Buf[1024];
     UINT32 Len = 0;
     INT Rc = DiskCfg_ReadFileTemporary(D, StartLba, SectorCount, Fs,
                                        Buf, sizeof(Buf), &Len);
     if (Rc != SUCCESS) RETURN(Rc);
 
-    Rc = DiskCfgParse((const CHAR*)Buf, Len, Out);
+    Rc = DiskCfgParse((CONST CHAR*)Buf, Len, Out);
     if (Rc != SUCCESS) RETURN(Rc);
 
     char RealId[DISKCFG_ID_MAX];
     DiskCfgComputeId(D, StartLba, SectorCount, Fs, RealId, sizeof(RealId));
-
     if (Out->Id[0] && StrCmp(Out->Id, RealId) != 0) {
         Out->Stale = TRUE;
     }
     if (!Out->Id[0]) {
         StrnCpy(Out->Id, RealId, sizeof(Out->Id) - 1);
     }
-
     RETURN(SUCCESS);
 }
 
 /* ============================================================================
  * WRITE VOLUME — via temporary VfsMount
  * ============================================================================ */
-
 INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
-                       DiskCfgFsKind Fs, const CHAR *Name, BOOL IsRoot) {
+                       DiskCfgFsKind Fs, CONST CHAR *Name, BOOL IsRoot) {
     if (!D || !D->Write) RETURN(NO_OBJECT);
 
     DiskCfg Cfg;
@@ -295,7 +281,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
         RETURN(INCORRECT_VALUE);
     }
 
-    const CHAR *FsName = DiskCfg_FsKindToName(Fs);
+    CONST CHAR *FsName = DiskCfg_FsKindToName(Fs);
     if (!FsName) RETURN(NOT_SUPPORTED);
 
     VfsInode *SavedCwd = VfsCurrentDir;
@@ -322,9 +308,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
         if (SavedCwd) {
             VfsInode *Cur = VfsCurrentDir;
             VfsCurrentDir = SavedCwd;
-            if (Cur && Cur != SavedCwd) {
-                VfsInodeUnref(Cur);
-            }
+            if (Cur && Cur != SavedCwd) VfsInodeUnref(Cur);
             StrnCpy(VfsCurrentPath, SavedPath, PATH_MAX - 1);
             StrnCpy(VfsCurrentDrive, SavedDrive, DRIVE_NAME_MAX - 1);
         }
@@ -334,24 +318,20 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     UINT32 Wr = 0;
     Rc = VfsWrite(F, Buf, (UINT32)Len, &Wr);
     VfsClose(F);
-
     VfsUnmount(Root);
 
     if (SavedCwd) {
-    	VfsInode *Cur = VfsCurrentDir;
-    	VfsCurrentDir = SavedCwd;
-    	if (Cur && Cur != SavedCwd) {
-            VfsInodeUnref(Cur);
-    	}
-    	StrnCpy(VfsCurrentPath, SavedPath, PATH_MAX - 1);
-    	StrnCpy(VfsCurrentDrive, SavedDrive, DRIVE_NAME_MAX - 1);
+        VfsInode *Cur = VfsCurrentDir;
+        VfsCurrentDir = SavedCwd;
+        if (Cur && Cur != SavedCwd) VfsInodeUnref(Cur);
+        StrnCpy(VfsCurrentPath, SavedPath, PATH_MAX - 1);
+        StrnCpy(VfsCurrentDrive, SavedDrive, DRIVE_NAME_MAX - 1);
     }
 
     if (Rc != SUCCESS || Wr != (UINT32)Len) {
         StdErrPrintf("diskcg: VfsWrite failed (rc=%d wr=%u/%d)\n",
-                      Rc, Wr, Len);
+                     Rc, Wr, Len);
         RETURN(INCORRECT_VALUE);
     }
-
     RETURN(SUCCESS);
 }

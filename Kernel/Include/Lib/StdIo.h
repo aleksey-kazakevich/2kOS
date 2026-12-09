@@ -3,6 +3,6 @@
 #include <Lib/StdArg.h>
 #include <Types.h>
 
-INT VsnPrintf(CHAR *Str, USIZE Size, const CHAR *Fmt, VA_LIST Args);
-INT SnPrintf(CHAR *Str, USIZE size, const CHAR *Fmt, ...);
-INT SPrintf(CHAR *Str, const CHAR *Fmt, ...);
+INT VsnPrintf(CHAR *Str, USIZE Size, CONST CHAR *Fmt, VA_LIST Args);
+INT SnPrintf(CHAR *Str, USIZE size, CONST CHAR *Fmt, ...);
+INT SPrintf(CHAR *Str, CONST CHAR *Fmt, ...);
