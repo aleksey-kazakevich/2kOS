@@ -334,6 +334,5 @@ VOID KMain(VOID) {
     BaseconSetEnabled(TRUE);
     SessionStart();
     
-    CmdExecute("forktest");
     for (;;) Halt();
 }
