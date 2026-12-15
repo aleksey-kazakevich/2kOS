@@ -6,7 +6,6 @@
 default rel
 
 extern SyscallHandler
-extern UpdateCurrentTaskRegs
 
 %define PERCPU_SYSCALL_STACKTOP  0x30
 %define PERCPU_SYSCALL_USERRSP   0x38
@@ -63,9 +62,7 @@ SyscallEntry:
     push rax
 
     cld
-    
-    lea rdi, [rsp + 112]
-    call UpdateCurrentTaskRegs
+    sti
 
     ; User ABI: rax=nr, rdi, rsi, rdx, r10, r8, r9
     ; SysV:     rdi, rsi, rdx, rcx, r8, r9
@@ -84,7 +81,6 @@ SyscallEntry:
 
     cli
     POP_GPRS
-    or qword [rsp + 16], 0x200
     iretq
 
 global SyscallInt80Handler

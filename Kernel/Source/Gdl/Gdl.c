@@ -1189,3 +1189,105 @@ VOID GdlDump(VOID) {
     }
     SpinLockReleaseIrq(&GGdlLock, F);
 }
+
+/* ============================================================================
+* Line drawing — Bresenham's algorithm
+* ========================================================================== */
+INT GdlDrawLine(GdlLayer *Layer, INT32 X0, INT32 Y0, INT32 X1, INT32 Y1, UINT32 Argb) {
+    GdlLayer *L = GdlResolveLayer(Layer);
+    if (!L || !L->Enabled) RETURN(NO_OBJECT);
+
+    INT32 Dx = (X1 > X0) ? (X1 - X0) : (X0 - X1);
+    INT32 Dy = (Y1 > Y0) ? (Y1 - Y0) : (Y0 - Y1);
+    INT32 Sx = (X0 < X1) ? 1 : -1;
+    INT32 Sy = (Y0 < Y1) ? 1 : -1;
+    INT32 Err = Dx - Dy;
+
+    /* Safety cap to avoid infinite loops on pathological inputs */
+    INT32 MaxSteps = Dx + Dy + 16;
+    if (MaxSteps > 16384) MaxSteps = 16384;
+
+    INT32 MinX = X0, MaxX = X0, MinY = Y0, MaxY = Y0;
+
+    for (INT32 I = 0; I < MaxSteps; I++) {
+        GdlPutPixel(L, X0, Y0, Argb);
+        if (X0 == X1 && Y0 == Y1) break;
+        INT32 E2 = 2 * Err;
+        if (E2 > -Dy) { Err -= Dy; X0 += Sx; }
+        if (E2 <  Dx) { Err += Dx; Y0 += Sy; }
+        if (X0 < MinX) MinX = X0; if (X0 > MaxX) MaxX = X0;
+        if (Y0 < MinY) MinY = Y0; if (Y0 > MaxY) MaxY = Y0;
+    }
+
+    GdlMarkDirty(L, MinX, MinY,
+                 (UINT32)(MaxX - MinX + 1),
+                 (UINT32)(MaxY - MinY + 1));
+    RETURN(SUCCESS);
+}
+
+/* ============================================================================
+* Circle outline — midpoint circle algorithm
+* ========================================================================== */
+INT GdlDrawCircle(GdlLayer *Layer, INT32 Cx, INT32 Cy, UINT32 Radius, UINT32 Argb) {
+    GdlLayer *L = GdlResolveLayer(Layer);
+    if (!L || !L->Enabled) RETURN(NO_OBJECT);
+    if (Radius == 0) return GdlPutPixel(L, Cx, Cy, Argb);
+    if (Radius > 8192) Radius = 8192;
+
+    INT32 X = 0;
+    INT32 Y = (INT32)Radius;
+    INT32 D = 3 - 2 * Y;
+
+    while (Y >= X) {
+        GdlPutPixel(L, Cx + X, Cy + Y, Argb);
+        GdlPutPixel(L, Cx - X, Cy + Y, Argb);
+        GdlPutPixel(L, Cx + X, Cy - Y, Argb);
+        GdlPutPixel(L, Cx - X, Cy - Y, Argb);
+        GdlPutPixel(L, Cx + Y, Cy + X, Argb);
+        GdlPutPixel(L, Cx - Y, Cy + X, Argb);
+        GdlPutPixel(L, Cx + Y, Cy - X, Argb);
+        GdlPutPixel(L, Cx - Y, Cy - X, Argb);
+
+        if (D > 0) {
+            Y--;
+            D += 4 * (X - Y) + 10;
+        } else {
+            D += 4 * X + 6;
+        }
+        X++;
+    }
+
+    INT32 R = (INT32)Radius;
+    GdlMarkDirty(L, Cx - R, Cy - R, (UINT32)(2 * R + 1), (UINT32)(2 * R + 1));
+    RETURN(SUCCESS);
+}
+
+/* ============================================================================
+* Filled circle — scanline fill with integer sqrt
+* ========================================================================== */
+STATIC INT32 GdlISqrt(INT32 N) {
+    if (N <= 0) return 0;
+    INT32 X = N;
+    INT32 Y = (X + 1) / 2;
+    while (Y < X) { X = Y; Y = (X + N / X) / 2; }
+    return X;
+}
+
+INT GdlFillCircle(GdlLayer *Layer, INT32 Cx, INT32 Cy, UINT32 Radius, UINT32 Argb) {
+    GdlLayer *L = GdlResolveLayer(Layer);
+    if (!L || !L->Enabled) RETURN(NO_OBJECT);
+    if (Radius == 0) return GdlPutPixel(L, Cx, Cy, Argb);
+    if (Radius > 8192) Radius = 8192;
+
+    INT32 R = (INT32)Radius;
+    INT32 R2 = R * R;
+    for (INT32 Y = -R; Y <= R; Y++) {
+        INT32 Dy = R2 - Y * Y;
+        if (Dy < 0) continue;
+        INT32 HalfW = GdlISqrt(Dy);
+        GdlFillRect(L, Cx - HalfW, Cy + Y, (UINT32)(2 * HalfW + 1), 1, Argb);
+    }
+
+    GdlMarkDirty(L, Cx - R, Cy - R, (UINT32)(2 * R + 1), (UINT32)(2 * R + 1));
+    RETURN(SUCCESS);
+}

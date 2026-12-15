@@ -187,6 +187,10 @@ INT GdlPresent(BOOL FullRedraw);
 VOID GdlMarkDirty(GdlLayer *Layer, INT32 X, INT32 Y, UINT32 W, UINT32 H);
 VOID GdlMarkFullDirty(GdlLayer *Layer);
 
+INT GdlDrawLine(GdlLayer *Layer, INT32 X0, INT32 Y0, INT32 X1, INT32 Y1, UINT32 Argb);
+INT GdlDrawCircle(GdlLayer *Layer, INT32 Cx, INT32 Cy, UINT32 Radius, UINT32 Argb);
+INT GdlFillCircle(GdlLayer *Layer, INT32 Cx, INT32 Cy, UINT32 Radius, UINT32 Argb);
+
 UINT32 GdlGetWidth(VOID);
 UINT32 GdlGetHeight(VOID);
 UINT32 GdlGetPitch(VOID);

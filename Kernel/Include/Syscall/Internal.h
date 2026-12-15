@@ -122,8 +122,24 @@
 #define SYS_2KOS_GETCURRENTGID 1134
 #define SYS_2KOS_SETCURRENTUID 1135
 #define SYS_2KOS_SETCURRENTGID 1136
+#define SYS_2KOS_GDL           1140
+
 
 #define SYSCALL_MAX            2048
+
+
+/* GDL sub-commands (first argument to SYS_2KOS_GDL) */
+#define GDL_CMD_GET_INFO       0   /* A1 = ptr to u32[2] (w, h)              */
+#define GDL_CMD_FILL_RECT      1   /* A1=x A2=y A3=w A4=h A5=argb            */
+#define GDL_CMD_DRAW_RECT      2   /* same as FILL_RECT, outline only        */
+#define GDL_CMD_DRAW_STRING    3   /* A1=x A2=y A3=fg A4=bg A5=user str ptr  */
+#define GDL_CMD_PUT_PIXEL      4   /* A1=x A2=y A3=argb                      */
+#define GDL_CMD_CLEAR          5   /* A1=argb                                */
+#define GDL_CMD_PRESENT        6   /* A1=full_redraw (bool)                  */
+#define GDL_CMD_DRAW_LINE      7   /* A1=x0 A2=y0 A3=x1 A4=y1 A5=argb        */
+#define GDL_CMD_FILL_CIRCLE    8   /* A1=cx A2=cy A3=radius A4=argb          */
+#define GDL_CMD_DRAW_CIRCLE    9   /* A1=cx A2=cy A3=radius A4=argb          */
+#define GDL_CMD_BLIT           10  /* A1=x A2=y A3=w A4=h A5=user bitmap ptr */
 
 
 /* ============================================================================
@@ -406,3 +422,6 @@ UINT64 Sys2KosKObjOpenHandler       (UINT64 PathPtr, UINT64 Access);
 UINT64 Sys2KosKObjCloseHandler      (UINT64 Handle);
 UINT64 Sys2KosKObjReadHandler       (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosKObjWriteHandler      (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
+
+UINT64 Sys2KosGdlHandler(UINT64 Cmd, UINT64 A1, UINT64 A2, UINT64 A3,
+                         UINT64 A4, UINT64 A5);
