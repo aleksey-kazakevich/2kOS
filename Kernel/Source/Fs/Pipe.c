@@ -105,12 +105,31 @@ PipeEnd *PipeEndCreate(Pipe *P, BOOL IsReader) {
     E->P = P;
     E->IsReader = IsReader;
     PipeRef(P);
+    
+    if (IsReader) {
+        __sync_fetch_and_add(&P->ReadOpen, 1);
+    } else {
+        __sync_fetch_and_add(&P->WriteOpen, 1);
+    }
+    
     return E;
 }
 
 VOID PipeEndDestroy(PipeEnd *End) {
     if (!End) return;
-    if (End->P) PipeUnref(End->P);
+    if (End->P) {
+        /* Decrement the open count */
+        Pipe *P = End->P;
+        UINTPTR F = SpinLockAcquireIrq(&P->Lock);
+        if (End->IsReader) {
+            if (P->ReadOpen > 0) P->ReadOpen--;
+        } else {
+            if (P->WriteOpen > 0) P->WriteOpen--;
+        }
+        SpinLockReleaseIrq(&P->Lock, F);
+        
+        PipeUnref(End->P);
+    }
     MemoryFree(End);
 }
 
@@ -287,25 +306,21 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
  * ========================================================================== */
 VOID PipeCloseEnd(PipeEnd *End) {
     if (!End || !End->P) return;
-
     Pipe *P = End->P;
+    
     UINTPTR F = SpinLockAcquireIrq(&P->Lock);
-
-    if (End->IsReader) {
-        if (P->ReadOpen > 0) P->ReadOpen--;
-        if (P->ReadOpen == 0) {
-            /* No more readers — wake writers so they see EPIPE */
-            PipeWakeWriters(P);
-        }
-    } else {
-        if (P->WriteOpen > 0) P->WriteOpen--;
-        if (P->WriteOpen == 0) {
-            /* No more writers — wake readers so they see EOF */
-            PipeWakeReaders(P);
-        }
-    }
-
+    BOOL WasLastReader = (End->IsReader && P->ReadOpen == 1);
+    BOOL WasLastWriter = (!End->IsReader && P->WriteOpen == 1);
     SpinLockReleaseIrq(&P->Lock, F);
-
+    
+    /* Destroy the end (decrements counters) */
     PipeEndDestroy(End);
+    
+    /* Wake waiters if this was the last end of its type */
+    if (WasLastReader) {
+        PipeWakeWriters(P);  /* Writers see EPIPE */
+    }
+    if (WasLastWriter) {
+        PipeWakeReaders(P);  /* Readers see EOF */
+    }
 }
