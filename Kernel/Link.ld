@@ -93,7 +93,6 @@ SECTIONS
         *(.note*)
         *(.eh_frame)
         *(.eh_frame_hdr)
-        *(.debug*)
         *(.got)
         *(.got.plt)
         *(.plt)

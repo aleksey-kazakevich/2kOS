@@ -27,8 +27,13 @@ typedef struct PerCpu {
     VOID  *Tss;
     UINT64 TssRsp0;
     
-    UINT64 SyscallStackTop;  // Tss->Rsp0, cache for SyscallEntry
+    UINT64 SyscallStackTop;
     UINT64 SyscallUserRsp;   // saved in SyscallEntry
+
+    VOID   *SyscallStackBase; 
+    USIZE   SyscallStackSize;
+
+    TaskFrame *SyscallFrame;
 
     /* Current task (per-CPU scheduler) */
     Task  *CurrentTask;
@@ -67,9 +72,9 @@ extern UINT32 GCpuCount;
 
 /* Get the current CPU (via %gs) */
 STATIC INLINE PerCpu *GetPerCpu(VOID) {
-    PerCpu *P;
-    asm VOLATILE("mov %%gs:0, %0" : "=r"(P));
-    return P;
+    UINT32 Lo, Hi;
+    asm VOLATILE("rdmsr" : "=a"(Lo), "=d"(Hi) : "c"(0xC0000101ULL));
+    return (PerCpu *)(((UINT64)Hi << 32) | Lo);
 }
 
 PerCpu *PerCpuGetByLapicId(UINT32 LapicId);

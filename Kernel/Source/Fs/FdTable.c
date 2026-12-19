@@ -1,6 +1,7 @@
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Fs/FdTable.h>
+#include <Fs/Pipe.h>
 #include <Errno.h>
 
 VOID FdTableInit(FdTable *T) {
@@ -11,23 +12,30 @@ VOID FdTableInit(FdTable *T) {
 
 STATIC VOID FdEntryClose(FdEntry *E) {
     if (!E || E->Kind == FD_KIND_FREE) return;
-
     if (E->Kind == FD_KIND_VFS) {
-        if (E->File) {
-            VfsClose(E->File);
-            E->File = NULLPTR;
-        }
+        if (E->File) { VfsClose(E->File); E->File = NULLPTR; }
     } else if (E->Kind == FD_KIND_KOBJ) {
-        if (E->Obj) {
-            KObjUnref(E->Obj);
-            E->Obj = NULLPTR;
-        }
+        if (E->Obj) { KObjUnref(E->Obj); E->Obj = NULLPTR; }
+    } else if (E->Kind == FD_KIND_PIPE) {
+        if (E->PipeEnd) { PipeCloseEnd(E->PipeEnd); E->PipeEnd = NULLPTR; }
     }
-
     E->Kind = FD_KIND_FREE;
     E->Flags = 0;
     E->Offset = 0;
     E->RefCount = 0;
+}
+
+INT FdInstallPipeEnd(FdTable *T, PipeEnd *End, UINT32 Flags) {
+    if (!T || !End) return -EINVAL;
+    INT Fd = FdAlloc(T);
+    if (Fd < 0) return Fd;
+    FdEntry *E = &T->Entries[Fd];
+    E->Kind     = FD_KIND_PIPE;
+    E->PipeEnd  = End;
+    E->Flags    = Flags;
+    E->Offset   = 0;
+    E->RefCount = 1;
+    return Fd;
 }
 
 VOID FdTableCloseAll(FdTable *T) {

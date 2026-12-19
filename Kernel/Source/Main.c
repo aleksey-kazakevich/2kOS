@@ -234,6 +234,7 @@ VOID KMain(VOID) {
     Ps2KeyboardInit();
     Ps2MouseInit();
     MouseCursorInit();
+    KObjInitMouse();
     ConsoleSelectionInit();
     BaseconStartConsoleThread();
     ChipsetInit();

@@ -63,6 +63,7 @@
 #define SYS_MMAP           9    /* mmap(addr, len, prot, flags, fd, off) */
 #define SYS_MUNMAP        11    /* munmap(addr, len)            */
 #define SYS_BRK           12    /* brk(addr)                    */
+#define SYS_PIPE          22    /* pipe(int pipefd[2])          */
 #define SYS_GETPID        39    /* getpid()                     */
 #define SYS_CLONE         56   
 #define SYS_FORK          57
@@ -96,6 +97,7 @@
 #define SYS_MKDIRAT      258    /* mkdirat(dirfd, path, mode)   */
 #define SYS_NEWFSTATAT   262    /* newfstatat(dirfd, path, buf, flags) */
 #define SYS_UNLINKAT     263    /* unlinkat(dirfd, path, flags) */
+#define SYS_PIPE2        293    /* pipe2(int pipefd[2], int flags) */
 
 /* ============================================================================
  * 2KOS-specific extensions.
@@ -374,6 +376,10 @@ UINT64 SysUnlinkAtHandler    (UINT64 DirFd, UINT64 PathPtr, UINT64 Flags);
 UINT64 SysBrkHandler         (UINT64 NewBrk);
 UINT64 SysMmapHandler        (UINT64 Addr, UINT64 Len, UINT64 Prot, UINT64 Flags, UINT64 Fd, UINT64 Off);
 UINT64 SysMunmapHandler      (UINT64 Addr, UINT64 Len);
+
+/* Pipe */
+UINT64 SysPipeHandler(UINT64 PipefdPtr);
+UINT64 SysPipe2Handler(UINT64 PipefdPtr, UINT64 Flags);
 
 /* Process */
 UINT64 SysExitHandler        (UINT64 Code);

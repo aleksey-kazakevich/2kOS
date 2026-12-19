@@ -18,6 +18,8 @@
  * standard streams.
  */
 
+typedef struct PipeEnd PipeEnd;
+
 #define FD_MAX          256
 #define FD_FIRST_USER   3
 
@@ -25,6 +27,7 @@ typedef enum {
     FD_KIND_FREE = 0,
     FD_KIND_VFS,        /* backed by VfsFile   */
     FD_KIND_KOBJ,       /* backed by KObj      */
+    FD_KIND_PIPE,
 } FdKind;
 
 typedef struct {
@@ -33,6 +36,7 @@ typedef struct {
     union {
         VfsFile *File;
         KObj    *Obj;
+	PipeEnd *PipeEnd;
     };
     UINT64 Offset;      /* only meaningful for FD_KIND_VFS */
     UINT32 RefCount;    /* for future dup() support */
@@ -54,6 +58,8 @@ VOID     FdFree(FdTable *T, UINT32 Fd);
 FdEntry *FdGet(FdTable *T, UINT32 Fd);              /* NULL if invalid/free */
 INT      FdInstallVfs(FdTable *T, VfsFile *File, UINT32 Flags);
 INT      FdInstallKObj(FdTable *T, KObj *Obj, UINT32 Flags);
+
+INT FdInstallPipeEnd(FdTable *T, PipeEnd *End, UINT32 Flags);
 
 /* Accessors. */
 VfsFile *FdGetVfs(FdTable *T, UINT32 Fd);

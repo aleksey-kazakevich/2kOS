@@ -4,6 +4,7 @@
 #include <Io/StdWarn.h>
 #include <Gui/Cursor.h>
 #include <Time/Timer.h>
+#include <KObj/Mouse.h>
 #include <Scheduler.h>
 #include <SpinLock.h>
 #include <Return.h>
@@ -54,6 +55,10 @@ typedef struct {
     VOLATILE BOOL Blocked;
     VOLATILE BOOL FirstMove;
     BOOL LeftButton;
+    BOOL RightButton;
+    BOOL MiddleButton;
+    BOOL Button4;
+    BOOL Button5;
     SpinLock Lock;
 } MouseCursorState;
 
@@ -188,6 +193,7 @@ VOID MouseCursorHandler(MouseEvent *Event, VOID *UserData) {
 
     /* Remember previous button state BEFORE updating it. */
     BOOL LeftPrev = GCursor.LeftButton;
+
     GCursor.X += Event->DeltaX;
     GCursor.Y -= Event->DeltaY;
 
@@ -200,10 +206,16 @@ VOID MouseCursorHandler(MouseEvent *Event, VOID *UserData) {
         if (GCursor.Y >= SH) GCursor.Y = SH - 1;
     }
 
-    GCursor.LeftButton = Event->LeftButton;
+    GCursor.LeftButton   = Event->LeftButton;
+    GCursor.RightButton  = Event->RightButton;
+    GCursor.MiddleButton = Event->MiddleButton;
+    GCursor.Button4      = Event->Button4;
+    GCursor.Button5      = Event->Button5;
+
     INT32 Px = GCursor.X;
     INT32 Py = GCursor.Y;
-    GCursor.Dirty = TRUE;
+
+    GCursor.Dirty   = TRUE;
     GCursor.Visible = TRUE;
 
     BOOL NeedWake = GCursor.Blocked;
@@ -211,9 +223,15 @@ VOID MouseCursorHandler(MouseEvent *Event, VOID *UserData) {
 
     SpinLockReleaseIrq(&GCursor.Lock, Flags);
 
-    /* Forward to ConsoleSelection. It takes its own short lock;
-     * we are NOT holding GCursor.Lock here, so no lock nesting. */
+    /* Forward to ConsoleSelection (unchanged). */
     ConsoleSelectionOnMouse(Px, Py, Event->LeftButton, LeftPrev);
+
+    /* Publish the new state to \Device\Mouse. */
+    KObjMouseUpdate(Px, Py,
+                    Event->LeftButton, Event->RightButton,
+                    Event->MiddleButton, Event->Button4, Event->Button5,
+                    (UINT32)(SW > 0 ? SW : 0),
+                    (UINT32)(SH > 0 ? SH : 0));
 
     if (NeedWake && GCursorTask) {
         TaskWakeup(GCursorTask);

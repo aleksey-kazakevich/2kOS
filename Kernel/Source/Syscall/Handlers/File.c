@@ -2,6 +2,7 @@
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Fs/FdTable.h>
+#include <Fs/Pipe.h>
 #include <Return.h>
 
 /* ============================================================================
@@ -47,6 +48,16 @@ UINT64 SysWriteHandler(UINT64 Fd, UINT64 BufPtr, UINT64 Count) {
             return SYSCALL_ERR(EINVAL);
         }
         Rc = E->Obj->Ops->Write(E->Obj, 0, KernelBuf, (UINT32)Count, &Written);
+    } else if (E->Kind == FD_KIND_PIPE) {
+        if (!E->PipeEnd || E->PipeEnd->IsReader) {
+            MemoryFree(KernelBuf);
+            return SYSCALL_ERR(EBADF);
+        }
+        UINT32 Written = 0;
+        Rc = PipeWrite(E->PipeEnd, KernelBuf, (UINT32)Count, &Written, E->Flags);
+        MemoryFree(KernelBuf);
+        if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+        return (UINT64)Written;
     } else {
         MemoryFree(KernelBuf);
         return SYSCALL_ERR(EBADF);
@@ -87,6 +98,23 @@ UINT64 SysReadHandler(UINT64 Fd, UINT64 BufPtr, UINT64 Count) {
             return SYSCALL_ERR(EINVAL);
         }
         Rc = E->Obj->Ops->Read(E->Obj, 0, KernelBuf, (UINT32)Count, &Got);
+    } else if (E->Kind == FD_KIND_PIPE) {
+        if (!E->PipeEnd || !E->PipeEnd->IsReader) {
+            MemoryFree(KernelBuf);
+            return SYSCALL_ERR(EBADF);
+        }
+        UINT32 Got = 0;
+        Rc = PipeRead(E->PipeEnd, KernelBuf, (UINT32)Count, &Got, E->Flags);
+        if (Rc < 0) {
+            MemoryFree(KernelBuf);
+            return SYSCALL_ERR((UINT64)(-Rc));
+        }
+        if (Got > 0 && SyscallCopyToUser((VOID *)BufPtr, KernelBuf, Got) != 0) {
+            MemoryFree(KernelBuf);
+            return SYSCALL_ERR(EFAULT);
+        }
+        MemoryFree(KernelBuf);
+        return (UINT64)Got;     /* 0 = EOF */
     } else {
         MemoryFree(KernelBuf);
         return SYSCALL_ERR(EBADF);

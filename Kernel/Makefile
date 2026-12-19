@@ -6,15 +6,15 @@ OBJCOPY := objcopy
 
 # Флаги компилятора
 # !!! ДОБАВЛЕНЫ ФЛАГИ -MMD -MP ДЛЯ АВТОМАТИЧЕСКОЙ ГЕНЕРАЦИИ ЗАВИСИМОСТЕЙ ОТ .h ФАЙЛОВ !!!
-BASE_CFLAGS := -g -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP
-DEBUG_CFLAGS := -m64 -g -O0 -DDEBUG -fno-lto -fno-omit-frame-pointer -fno-stack-protector -MMD -MP
+BASE_CFLAGS := -ggdb3 -gstrict-dwarf -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP
+DEBUG_CFLAGS := -m64 -ggdb3 -gstrict-dwarf -O0 -DDEBUG -fno-lto -fno-omit-frame-pointer -fno-stack-protector -MMD -MP
 
 # Флаги линковки
-LDFLAGS := -m elf_x86_64 -nostdlib -static -T Link.ld --gc-sections --no-eh-frame-hdr -z max-page-size=0x1000 -z common-page-size=0x1000
+LDFLAGS := -m elf_x86_64 -nostdlib -static -T Link.ld --gc-sections --emit-relocs --no-eh-frame-hdr -z max-page-size=0x1000 -z common-page-size=0x1000 -Map=Bin/kernel.map
 
 # Флаги ассемблера
 ASMFLAGS       := -f elf64 -O2
-ASMFLAGS_DEBUG := -f elf64 -g -F dwarf
+ASMFLAGS_DEBUG := -f elf64 -ggdb3 -gstrict-dwarf -F dwarf
 
 # Директории для исключения (не сканируем)
 EXCLUDE_DIRS :=
@@ -113,6 +113,10 @@ Bin/%.S.o: %.S
 $(BUILD_KERNEL): $(OBJECTS) Link.ld
 	$(call create_dir)
 	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
+	@echo "Creating debug symbols file..."
+	$(OBJCOPY) --only-keep-debug $@ $@.debug
+	$(OBJCOPY) --strip-debug $@
+	$(OBJCOPY) --add-gnu-debuglink=$@.debug $@
 
 debug: EXTRA_CFLAGS=$(DEBUG_CFLAGS)
 debug: ASMFLAGS=$(ASMFLAGS_DEBUG)

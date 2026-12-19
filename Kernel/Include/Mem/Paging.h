@@ -208,19 +208,4 @@ STATIC INLINE BOOL PagingIsUserAddress(UINT64 Addr) {
     return Addr < USER_ADDR_LIMIT;
 }
 
-/*
- * Clone the user half of ParentRoot into ChildRoot using copy-on-write.
- *
- * Every present 4K leaf page with PTE_USER is:
- *   - marked read-only in ParentRoot (PTE_WRITABLE cleared),
- *   - mapped read-only in ChildRoot at the same virtual address,
- *   - refcounted (PhysAllocPageRef) so that neither side frees it
- *     while the other still uses it.
- *
- * Shared / writable pages that the child must NOT inherit (kernel
- * mappings, huge pages) are not copied. Huge pages are rejected with
- * NOT_SUPPORTED until we add MAP_HUGETLB.
- *
- * 5-level paging is rejected with NOT_SUPPORTED for now (TODO).
- */
-INT PagingCloneUserCOW(UINT64 *ParentRoot, UINT64 *ChildRoot);
+INT PagingCloneUserDeep(UINT64 *ParentRoot, UINT64 *ChildRoot);

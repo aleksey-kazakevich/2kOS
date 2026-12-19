@@ -6,6 +6,7 @@
 #include <Fs/FdTable.h>
 #include <Scheduler.h>
 #include <SpinLock.h>
+#include <Fs/Pipe.h>
 #include <Asm/Io.h>
 #include <PerCpu.h>
 #include <Fatal.h>
@@ -17,6 +18,7 @@ EXTERN(UINT32, GCpuCount);
 EXTERN(BOOL, RqDelLocked(PerCpu *P, Task *T));
 EXTERN(VOID, RqAddLocked(PerCpu *P, Task *T));
 EXTERN(VOID, LinkGlobalRingLocked(Task *T));
+EXTERN(VOID, FreeKernelStack(VOID *Virt, USIZE Size));
 
 /* ============================================================================
  * exit / getpid / getppid / setpgid / getgroups / setgroups
@@ -102,26 +104,27 @@ UINT64 SysSetGroupsHandler(UINT64 Size, UINT64 ListPtr) {
 #define CLONE_THREAD   0x00010000
 
 VOID UpdateCurrentTaskRegs(VOID *RegsPtr) {
-    Task *Cur = GetCurrentTask();
-    if (Cur) {
-        Cur->Regs = (TaskFrame *)RegsPtr;
+    PerCpu *Self = GetPerCpu();
+    if (Self) {
+        Self->SyscallFrame = (TaskFrame *)RegsPtr;
     }
 }
 
-INT CloneProcessCOW(Task *Parent) {
+INT CloneProcessDeep(Task *Parent) {
     if (!Parent || !Parent->IsUser) return -EPERM;
 
-    /* 1. Clone page tables with COW */
+    PerCpu *Self = GetPerCpu();
+    TaskFrame *SyscallFrame = Self ? Self->SyscallFrame : NULLPTR;
+
     UINT64 *ChildRoot = PagingCreateUserAddressSpace();
     if (!ChildRoot) return -ENOMEM;
 
-    INT Rc = PagingCloneUserCOW(Parent->PageTable, ChildRoot);
+    INT Rc = PagingCloneUserDeep(Parent->PageTable, ChildRoot);
     if (Rc != SUCCESS) {
         PagingDestroyUserAddressSpace(ChildRoot);
         return Rc;
     }
 
-    /* 2. Allocate task structure */
     Task *Child = (Task *)MemoryAllocateAligned(sizeof(Task), 16);
     if (!Child) {
         PagingDestroyUserAddressSpace(ChildRoot);
@@ -129,48 +132,11 @@ INT CloneProcessCOW(Task *Parent) {
     }
     MemSet(Child, 0, sizeof(Task));
 
-    /* 3. Initialize clean FPU state for child */
-    {
-        UINT8 *ParentFpuBackup = (UINT8 *)MemoryAllocateAligned(512, 16);
-        if (!ParentFpuBackup) {
-            PagingDestroyUserAddressSpace(ChildRoot);
-            MemoryFreeAligned(Child);
-            return -ENOMEM;
-        }
+    MemCpy(Child->FpuState, Parent->FpuState, sizeof(Child->FpuState));
 
-        UINT32 Mxcsr = 0x1F80;
-
-        asm VOLATILE ("fxsave (%0)" : : "r"(ParentFpuBackup) : "memory");
-        
-        asm VOLATILE ("fninit");
-        asm VOLATILE ("ldmxcsr %0" :: "m"(Mxcsr));
-        asm VOLATILE ("fxsave (%0)" : : "r"(Child->FpuState) : "memory");
-        asm VOLATILE ("fxrstor (%0)" : : "r"(ParentFpuBackup) : "memory");
-        
-        MemoryFreeAligned(ParentFpuBackup);
-    }
-
-    UINT8 *ParentFpuBackup = (UINT8 *)MemoryAllocateAligned(512, 16);
-    if (!ParentFpuBackup) {
-        MemoryFreeAligned(Child->FpuState);
-        PagingDestroyUserAddressSpace(ChildRoot);
-        MemoryFreeAligned(Child);
-        return -ENOMEM;
-    }
-
-    UINT32 Mxcsr = 0x1F80;
-    asm VOLATILE ("fxsave (%0)" : : "r"(ParentFpuBackup) : "memory");
-    asm VOLATILE ("fninit");
-    asm VOLATILE ("ldmxcsr %0" :: "m"(Mxcsr));
-    asm VOLATILE ("fxsave (%0)" : : "r"(Child->FpuState) : "memory");
-    asm VOLATILE ("fxrstor (%0)" : : "r"(ParentFpuBackup) : "memory");
-    MemoryFreeAligned(ParentFpuBackup);
-
-    /* 4. Kernel stack */
     USIZE KSize = 0;
     VOID *KStack = AllocKernelStack(KSTACK_SIZE, &KSize);
     if (!KStack) {
-        MemoryFreeAligned(Child->FpuState);
         MemoryFreeAligned(Child);
         PagingDestroyUserAddressSpace(ChildRoot);
         return -ENOMEM;
@@ -186,7 +152,6 @@ INT CloneProcessCOW(Task *Parent) {
     Child->FsBase = Parent->FsBase;
     StrnCpy(Child->Name, Parent->Name, sizeof(Child->Name) - 1);
 
-    /* 5. Credentials */
     Child->Uid = Parent->Uid; Child->Gid = Parent->Gid;
     Child->Euid = Parent->Euid; Child->Egid = Parent->Egid;
     Child->Suid = Parent->Suid; Child->Sgid = Parent->Sgid;
@@ -195,90 +160,74 @@ INT CloneProcessCOW(Task *Parent) {
         Child->Groups[I] = Parent->Groups[I];
     }
 
-    /* 6. Scheduling */
     Child->Nice = Parent->Nice;
     Child->Weight = Parent->Weight;
     Child->Vruntime = Parent->Vruntime;
     Child->CpuAffinity = Parent->CpuAffinity;
 
-    /* 7. I/O channels */
     if (Parent->StdoutObj) { Child->StdoutObj = Parent->StdoutObj; KObjRef(Child->StdoutObj); }
     if (Parent->StderrObj) { Child->StderrObj = Parent->StderrObj; KObjRef(Child->StderrObj); }
     if (Parent->StdwarnObj) { Child->StdwarnObj = Parent->StdwarnObj; KObjRef(Child->StdwarnObj); }
     if (Parent->StdinObj) { Child->StdinObj = Parent->StdinObj; KObjRef(Child->StdinObj); }
 
-    /* 8. Duplicate file descriptor table */
     FdTableInit(&Child->Fds);
     for (UINT32 I = 0; I < FD_MAX; I++) {
         FdEntry *E = FdGet(&Parent->Fds, I);
         if (!E || E->Kind == FD_KIND_FREE) continue;
-        if (I < FD_FIRST_USER) {
-            Child->Fds.Entries[I] = *E;
-            Child->Fds.Count++;
-            if (E->Kind == FD_KIND_VFS) {
-                if (E->File) VfsInodeRef(E->File->FInode);
-            } else if (E->Kind == FD_KIND_KOBJ) {
-                KObjRef(E->Obj);
-            }
-        } else {
-            if (E->Kind == FD_KIND_VFS) {
-                if (E->File) VfsInodeRef(E->File->FInode);
-                VfsFile *NF = (VfsFile *)MemoryAllocate(sizeof(VfsFile));
-                if (!NF) {
-                    if (E->File) VfsInodeUnref(E->File->FInode);
-                    continue;
+        
+        if (E->Kind == FD_KIND_VFS) {
+            if (E->File) VfsInodeRef(E->File->FInode);
+            VfsFile *NF = (VfsFile *)MemoryAllocate(sizeof(VfsFile));
+            if (!NF) { if (E->File) VfsInodeUnref(E->File->FInode); continue; }
+            *NF = *E->File;
+            NF->FPos = E->File->FPos;
+            INT Rc2 = FdInstallVfs(&Child->Fds, NF, E->Flags);
+            if (Rc2 < 0) VfsClose(NF);
+        } 
+        else if (E->Kind == FD_KIND_KOBJ) {
+            KObjRef(E->Obj);
+            INT Rc2 = FdInstallKObj(&Child->Fds, E->Obj, E->Flags);
+            if (Rc2 < 0) KObjUnref(E->Obj);
+        } 
+        else if (E->Kind == FD_KIND_PIPE) {
+            if (E->PipeEnd) {
+                PipeEnd *NewEnd = PipeEndCreate(E->PipeEnd->P, E->PipeEnd->IsReader);
+                if (NewEnd) {
+                    INT Rc2 = FdInstallPipeEnd(&Child->Fds, NewEnd, E->Flags);
+                    if (Rc2 < 0) PipeEndDestroy(NewEnd);
                 }
-                *NF = *E->File;
-                NF->FPos = E->File->FPos;
-                INT Rc2 = FdInstallVfs(&Child->Fds, NF, E->Flags);
-                if (Rc2 < 0) VfsClose(NF);
-            } else if (E->Kind == FD_KIND_KOBJ) {
-                KObjRef(E->Obj);
-                INT Rc2 = FdInstallKObj(&Child->Fds, E->Obj, E->Flags);
-                if (Rc2 < 0) KObjUnref(E->Obj);
             }
         }
     }
 
-    /* 9. Copy parent's task frame */
-    if (!Parent->Regs) {
-        COMLOG("[FORK] ERROR: Parent->Regs is NULL for PID %d", Parent->Pid);
-        PagingDestroyUserAddressSpace(ChildRoot);
-        MemoryFreeAligned(Child->FpuState);
+    if (!SyscallFrame) {
+        COMLOG("[FORK] ERROR: SyscallFrame is NULL for PID %d", Parent->Pid);
+        FreeKernelStack(KStack, KSize);
         MemoryFreeAligned(Child);
+        PagingDestroyUserAddressSpace(ChildRoot);
         return -EFAULT;
     }
-    
+
     UINT64 CTop = ((UINT64)KStack + KSize) & ~0xFULL;
     #define SYSCALL_FRAME_RESERVE 256
     UINT64 *Dst = (UINT64 *)(CTop - SYSCALL_FRAME_RESERVE - sizeof(TaskFrame));
-    
-    CONST UINT64 *Src = (CONST UINT64 *)Parent->Regs;
-    
-    COMLOG("[FORK DEBUG] Parent PID=%d, Parent->Regs=%p", 
-             Parent->Pid, (void*)Parent->Regs);
-    COMLOG("[FORK DEBUG] Parent RIP=0x%llX, RSP=0x%llX", 
-             Src[15], Src[18]);  /* RIP и RSP в TaskFrame */
-    
+    CONST UINT64 *Src = (CONST UINT64 *)SyscallFrame;
+
     for (UINT32 I = 0; I < 20; I++) {
         Dst[I] = Src[I];
     }
     
-    Dst[14] = 0;  /* Rax = 0 */
-    
-    if (Dst[18] >= 0xFFFF800000000000ULL) {
-        COMLOG("[FORK] ERROR: Invalid child RIP=0x%llX", Dst[15]);
-        PagingDestroyUserAddressSpace(ChildRoot);
-        MemoryFreeAligned(Child->FpuState);
-        MemoryFreeAligned(Child);
-        return -EFAULT;
-    }
-    
+    Dst[0] = 0;  /* Child Rax = 0 */
+
     Child->Regs = (TaskFrame *)Dst;
+
     Child->ChildNext = Parent->ChildList;
+    Child->ChildPrev = NULLPTR;
+    if (Parent->ChildList) {
+    	Parent->ChildList->ChildPrev = Child;
+    }
     Parent->ChildList = Child;
 
-    /* 10. Add to scheduler */
     UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
     LinkGlobalRingLocked(Child);
     SpinLockReleaseIrq(&GSchedLock, F);
@@ -296,8 +245,8 @@ INT CloneProcessCOW(Task *Parent) {
 UINT64 SysForkHandler(VOID) {
     Task *Parent = GetCurrentTask();
     if (!Parent || !Parent->IsUser) return SYSCALL_ERR(EPERM);
-
-    INT Pid = CloneProcessCOW(Parent);
+    
+    INT Pid = CloneProcessDeep(Parent);
     if (Pid < 0) return SYSCALL_ERR((UINT64)(-Pid));
     return (UINT64)Pid;
 }
@@ -313,7 +262,7 @@ UINT64 SysCloneHandler(UINT64 Flags, UINT64 ChildStack,
     Task *Parent = GetCurrentTask();
     if (!Parent || !Parent->IsUser) return SYSCALL_ERR(EPERM);
 
-    INT Pid = CloneProcessCOW(Parent);
+    INT Pid = CloneProcessDeep(Parent);
     if (Pid < 0) return SYSCALL_ERR((UINT64)(-Pid));
 
     /* TLS: musl sets CLONE_SETTLS with a user pointer. */
@@ -386,8 +335,21 @@ UINT64 SysWait4Handler(UINT64 Pid, UINT64 StatusPtr, UINT64 Options, UINT64 Rusa
         
         /* No zombie found */
         if ((INT)Options & WNOHANG) {
+            /* Check if there's at least one matching child (alive or zombie).
+             * If yes → return 0 (child exists but hasn't exited yet).
+             * If no  → return -ECHILD (no such child at all). */
+            BOOL HasChild = FALSE;
+            Task *C = Cur->ChildList;
+            while (C) {
+                if (TargetPid <= 0 || C->Pid == TargetPid) {
+                    HasChild = TRUE;
+                    break;
+                }
+                C = C->ChildNext;
+            }
             SpinLockReleaseIrq(&GSchedLock, F);
-            return SYSCALL_ERR(ECHILD);
+            if (HasChild) return 0;          /* child alive, WNOHANG → 0 */
+            return SYSCALL_ERR(ECHILD);      /* no such child at all */
         }
         
         /* Block until child exits */

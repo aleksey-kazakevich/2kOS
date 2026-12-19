@@ -21,6 +21,9 @@ _Static_assert(OffsetOf(PerCpu, SyscallStackTop) == 0x30,
                "SyscallHandler.asm: PERCPU_SYSCALL_STACKTOP must be 0x30");
 _Static_assert(OffsetOf(PerCpu, SyscallUserRsp)  == 0x38,
                "SyscallHandler.asm: PERCPU_SYSCALL_USERRSP must be 0x38");
+_Static_assert(OffsetOf(PerCpu, SyscallFrame) == 0x50,
+    "SyscallHandler.asm: PERCPU_SYSCALL_FRAME must be 0x50");
+_Static_assert(OffsetOf(TaskFrame, Rax) == 0, "TaskFrame layout mismatch with SyscallHandler.asm");
 
 /* ============================================================================
  * EXTERNAL
@@ -100,7 +103,7 @@ STATIC UINT64 *TaskMm(Task *T) {
     return PagingGetKernelRoot();
 }
 
-STATIC VOID FreeKernelStack(VOID *Virt, USIZE Size) {
+VOID FreeKernelStack(VOID *Virt, USIZE Size) {
     if (!Virt || Size == 0) return;
     UINT32 Pages = (UINT32)(PAGE_ALIGN_UP(Size) / PAGE_SIZE);
     PhysAllocFreeRange(PhysAllocGet(), VirtToPhysPtr(Virt), Pages);
@@ -386,6 +389,17 @@ VOID SchedulerInitPerCpu(UINT32 CpuIndex) {
     P->Idle = FALSE;
     P->NeedResched = FALSE;
     P->CurrentTask = NULLPTR;
+    P->SyscallFrame = NULLPTR;
+
+    USIZE SyscallKSize = 0;
+    VOID *SyscallStack = AllocKernelStack(8192, &SyscallKSize);
+    if (!SyscallStack) {
+    	StdErrPrintf("sched: cannot allocate syscall stack for cpu %u\n", CpuIndex);
+    	return;
+    }
+    P->SyscallStackBase = SyscallStack;
+    P->SyscallStackSize = SyscallKSize;
+    P->SyscallStackTop = ((UINT64)SyscallStack + SyscallKSize) & ~0xFULL;
 
     /* Creating an idle task for this CPU */
     Task *Idle = (Task *)MemoryAllocateAligned(sizeof(Task), 16);
@@ -1310,6 +1324,15 @@ INT SchedulerKill(int Pid) {
     AddToZombieListLocked(Found);
     UnlinkGlobalRingLocked(Found);
 
+	Task *Parent = NULLPTR;
+	if (TaskRing) {
+		Task *It = TaskRing->Next;
+		do {
+		    if (It->Pid == Found->ParentPid) { Parent = It; break; }
+		    It = It->Next;
+		} while (It != TaskRing->Next);
+	}
+
     /* Withdraw from PRQ if there is */
     INT Cpu = Found->Cpu;
     if (Cpu >= 0) {
@@ -1322,6 +1345,8 @@ INT SchedulerKill(int Pid) {
     }
 
     SpinLockReleaseIrq(&GSchedLock, F);
+
+	if (Parent) TaskWakeup(Parent);
 
     if (IsCurrent) {
         PerCpu *Self = TryGetPerCpu();

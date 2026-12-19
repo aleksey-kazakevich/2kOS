@@ -61,6 +61,8 @@ SyscallEntry:
     push rcx
     push rax
 
+    mov [gs:0x50], rsp
+
     cld
     sti
 

@@ -50,6 +50,10 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_MMAP,   (SyscallFunction)SysMmapHandler);
     SyscallRegister(SYS_MUNMAP, (SyscallFunction)SysMunmapHandler);
 
+    /* Pipe */
+    SyscallRegister(SYS_PIPE,  (SyscallFunction)SysPipeHandler);
+    SyscallRegister(SYS_PIPE2, (SyscallFunction)SysPipe2Handler);
+
     /* Process */
     SyscallRegister(SYS_EXIT,       (SyscallFunction)SysExitHandler);
     SyscallRegister(SYS_GETPID,     (SyscallFunction)SysGetPidHandler);

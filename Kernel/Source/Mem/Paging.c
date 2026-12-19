@@ -713,102 +713,50 @@ INT PagingCopyFromUser(UINT64 *RootTable, VOID *Dest, UINT64 Src, USIZE Size) {
     RETURN(SUCCESS);
 }
 
-INT PagingCloneUserCOW(UINT64 *ParentRoot, UINT64 *ChildRoot) {
-    if (!ParentRoot || !ChildRoot) return INCORRECT_VALUE;
+INT PagingCloneUserDeep(UINT64 *ParentRoot, UINT64 *ChildRoot) {
     if (PagingIs5Level()) return NOT_SUPPORTED;
-
-    UINTPTR F = SpinLockAcquireIrq(&GPagingLock);
-
-    struct RollbackEntry {
-        UINT64 *Pt;
-        UINT32  E;
-        UINT32  D;
-        UINT32  P;
-        UINT32  Top;
-        UINT64  OldLeaf;
-    };
     
-    #define ROLLBACK_MAX 1024
-    struct RollbackEntry Rollback[ROLLBACK_MAX];
-    UINT32 RollbackCount = 0;
-
-    for (UINT32 Top = 0; Top < 256; Top++) {
-        UINT64 TopEntry = ParentRoot[Top];
-        if (!(TopEntry & PTE_PRESENT)) continue;
-        UINT64 *Pdpt = (UINT64 *)PhysToVirtPtr((VOID *)(TopEntry & PAGE_MASK));
-
-        for (UINT32 P = 0; P < 512; P++) {
-            UINT64 PEntry = Pdpt[P];
-            if (!(PEntry & PTE_PRESENT)) continue;
-            if (PEntry & PTE_HUGE) goto RollbackAndReturn;
-            UINT64 *Pd = (UINT64 *)PhysToVirtPtr((VOID *)(PEntry & PAGE_MASK));
-
-            for (UINT32 D = 0; D < 512; D++) {
-                UINT64 DEntry = Pd[D];
-                if (!(DEntry & PTE_PRESENT)) continue;
-                if (DEntry & PTE_HUGE) goto RollbackAndReturn;
-                UINT64 *Pt = (UINT64 *)PhysToVirtPtr((VOID *)(DEntry & PAGE_MASK));
-
-                for (UINT32 E = 0; E < 512; E++) {
-                    UINT64 Leaf = Pt[E];
-                    if (!(Leaf & PTE_PRESENT)) continue;
+    for (UINT32 Pml4Idx = 0; Pml4Idx < 256; Pml4Idx++) {
+        UINT64 Pml4e = ParentRoot[Pml4Idx];
+        if (!(Pml4e & PTE_PRESENT)) continue;
+        
+        UINT64 *Pdpt = (UINT64 *)PhysToVirtPtr((VOID *)(Pml4e & PAGE_MASK));
+        for (UINT32 PdptIdx = 0; PdptIdx < 512; PdptIdx++) {
+            UINT64 Pdpte = Pdpt[PdptIdx];
+            if (!(Pdpte & PTE_PRESENT) || (Pdpte & PTE_HUGE)) continue;
+            
+            UINT64 *Pd = (UINT64 *)PhysToVirtPtr((VOID *)(Pdpte & PAGE_MASK));
+            for (UINT32 PdIdx = 0; PdIdx < 512; PdIdx++) {
+                UINT64 Pde = Pd[PdIdx];
+                if (!(Pde & PTE_PRESENT) || (Pde & PTE_HUGE)) continue;
+                
+                UINT64 *Pt = (UINT64 *)PhysToVirtPtr((VOID *)(Pde & PAGE_MASK));
+                for (UINT32 PtIdx = 0; PtIdx < 512; PtIdx++) {
+                    UINT64 Pte = Pt[PtIdx];
+                    if (!(Pte & PTE_PRESENT) || !(Pte & PTE_USER)) continue;
                     
-                    UINT64 Virt = ((UINT64)Top << 39) | ((UINT64)P << 30) |
-                                  ((UINT64)D << 21) | ((UINT64)E << 12);
+                    UINT64 VirtAddr = ((UINT64)Pml4Idx << 39) | ((UINT64)PdptIdx << 30) |
+                                      ((UINT64)PdIdx << 21) | ((UINT64)PtIdx << 12);
                     
-                    if (Virt >= USER_ADDR_LIMIT) continue;
+                    VOID *NewPhys = PhysAllocAllocatePage(PhysAllocGet());
+                    if (!NewPhys) return NO_MEMORY;
                     
-                    if (!(Leaf & PTE_USER)) continue;
+                    VOID *NewVirt = (VOID *)PhysToVirt((UINT64)NewPhys);
+                    VOID *SrcVirt = (VOID *)PhysToVirt(Pte & PAGE_MASK);
+                    MemCpy(NewVirt, SrcVirt, PAGE_SIZE);
                     
-                    UINT64 Phys = Leaf & PAGE_MASK;
-
-                    if (RollbackCount < ROLLBACK_MAX) {
-                        Rollback[RollbackCount].Pt      = Pt;
-                        Rollback[RollbackCount].E       = E;
-                        Rollback[RollbackCount].D       = D;
-                        Rollback[RollbackCount].P       = P;
-                        Rollback[RollbackCount].Top     = Top;
-                        Rollback[RollbackCount].OldLeaf = Leaf;
-                        RollbackCount++;
-                    } else {
-                        StdErrPrintf("paging: COW rollback overflow\n");
-                    }
+                    UINT64 Flags = PTE_PRESENT | PTE_USER;
+                    if (Pte & PTE_WRITABLE) Flags |= PTE_WRITABLE;
+                    if (Pte & PTE_NO_EXEC)  Flags |= PTE_NO_EXEC;
                     
-                    PhysAllocPageRef(PhysAllocGet(), (VOID *)Phys);
-
-                    UINT64 NewLeaf = (Leaf & ~PTE_WRITABLE) | PTE_PRESENT;
-                    Pt[E] = NewLeaf;
-                    
-                    SmpFlushTLBPage(Virt);
-
-                    INT Rc = PagingMapPageLocked(ChildRoot, Virt, Phys, NewLeaf);
+                    INT Rc = PagingMapPage(ChildRoot, VirtAddr, (UINT64)NewPhys, Flags);
                     if (Rc != SUCCESS) {
-                        PhysAllocPageUnref(PhysAllocGet(), (VOID *)Phys);
-                        goto RollbackAndReturn;
+                        PhysAllocFreePage(PhysAllocGet(), NewPhys);
+                        return Rc;
                     }
                 }
             }
         }
     }
-
-    SpinLockReleaseIrq(&GPagingLock, F);
     return SUCCESS;
-
-RollbackAndReturn:
-    for (UINT32 I = 0; I < RollbackCount; I++) {
-        UINT64 *Pt      = Rollback[I].Pt;
-        UINT32  E       = Rollback[I].E;
-        UINT64  OldLeaf = Rollback[I].OldLeaf;
-
-        UINT64 Virt = ((UINT64)Rollback[I].Top << 39) |
-                      ((UINT64)Rollback[I].P   << 30) |
-                      ((UINT64)Rollback[I].D   << 21) |
-                      ((UINT64)Rollback[I].E   << 12);
-
-        Pt[E] = OldLeaf;
-        InvalidateTLBPage(Virt);
-    }
-
-    SpinLockReleaseIrq(&GPagingLock, F);
-    return NO_MEMORY;
 }

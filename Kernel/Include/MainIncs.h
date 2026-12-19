@@ -34,6 +34,7 @@
 #include <Cmd/DiskMgr.h>
 #include <Cmd/RamDisk.h>
 #include <Cmd/Unmount.h>
+#include <KObj/Mouse.h>
 #include <Fs/Iso9660.h>
 #include <Cmd/Format.h>
 #include <Cmd/SysDev.h>
