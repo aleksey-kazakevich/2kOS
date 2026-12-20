@@ -27,6 +27,7 @@
 #include <Mem/PhysAlloc.h>
 #include <Mem/Allocator.h>
 #include <Mem/PageCache.h>
+#include <KObj/Keyboard.h>
 #include <Network/Dhcp.h>
 #include <Drivers/Hpet.h>
 #include <Drivers/Pci.h>

@@ -266,3 +266,11 @@ UINT64 Sys2KosKObjWriteHandler(UINT64 Handle, UINT64 BufPtr, UINT64 Size) {
     if (Rc != SUCCESS) return SYSCALL_ERR(EIO);
     return (UINT64)Written;
 }
+
+UINT64 Sys2KosBaseconShutdownHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (Cur->Euid != 0) return SYSCALL_ERR(EPERM);
+    BaseconShutdown(TRUE);
+    return 0;
+}

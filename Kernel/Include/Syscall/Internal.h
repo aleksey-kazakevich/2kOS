@@ -18,15 +18,69 @@
 #define PROT_READ   0x1
 #define PROT_WRITE  0x2
 #define PROT_EXEC   0x4
+#define PROT_SEM        0x8        /* accepted, ignored (futex-related) */
+#define PROT_GROWSDOWN  0x01000000 /* mprotect: extend to stack bottom */
+#define PROT_GROWSUP    0x02000000 /* mprotect: extend to stack top    */
 
-#define MAP_SHARED      0x01
-#define MAP_PRIVATE     0x02
-#define MAP_FIXED       0x10
-#define MAP_ANONYMOUS   0x20
-#define MAP_ANON        MAP_ANONYMOUS
+#define MAP_SHARED          0x01
+#define MAP_PRIVATE         0x02
+#define MAP_SHARED_VALIDATE 0x03
+#define MAP_TYPE            0x0f     /* mask for shared/private/validate */
+#define MAP_FIXED           0x10
+#define MAP_ANONYMOUS       0x20
+#define MAP_ANON            MAP_ANONYMOUS
+
+/* Linux-specific flags. We accept (and mostly ignore) the ones that
+ * user-space routinely passes; we reject the ones that require
+ * kernel features we don't have. */
+#define MAP_GROWSDOWN       0x00100   /* stack-like; accepted, ignored */
+#define MAP_DENYWRITE       0x00800   /* deprecated since Linux 2.4; ignored */
+#define MAP_EXECUTABLE      0x01000   /* deprecated since Linux 2.4; ignored */
+#define MAP_LOCKED          0x02000   /* mlock() semantics; accepted, ignored */
+#define MAP_NORESERVE       0x04000   /* no swap reservation; ignored */
+#define MAP_POPULATE        0x08000   /* pre-fault pages; IMPLEMENTED */
+#define MAP_NONBLOCK        0x10000   /* only with POPULATE; ignored */
+#define MAP_STACK           0x20000   /* stack hint; accepted, ignored */
+#define MAP_HUGETLB         0x40000   /* huge pages; REJECTED (EINVAL) */
+#define MAP_SYNC            0x80000   /* DAX sync; REJECTED (EOPNOTSUPP) */
+#define MAP_FIXED_NOREPLACE 0x100000  /* IMPLEMENTED */
+#define MAP_EXCL            0x00400   /* with FIXED; IMPLEMENTED */
+#define MAP_UNINITIALIZED   0x4000000 /* embedded; accepted, we always zero */
 
 #define USER_MMAP_START   0x0000000010000000ULL
 #define USER_MMAP_MAX     0x00007F000000000000ULL
+
+#define MAP_HUGE_SHIFT      26
+#define MAP_HUGE_MASK       0x3f
+
+/* madvise hints (for future madvise(2) implementation) */
+#define MADV_NORMAL         0
+#define MADV_RANDOM         1
+#define MADV_SEQUENTIAL     2
+#define MADV_WILLNEED       3
+#define MADV_DONTNEED       4
+#define MADV_FREE           8
+#define MADV_REMOVE         9
+#define MADV_DONTFORK       10
+#define MADV_DOFORK         11
+#define MADV_MERGEABLE      12
+#define MADV_UNMERGEABLE    13
+#define MADV_HUGEPAGE       14
+#define MADV_NOHUGEPAGE     15
+#define MADV_DONTDUMP       16
+#define MADV_DODUMP         17
+#define MADV_WIPEONFORK     18
+#define MADV_KEEPONFORK     19
+
+#define MREMAP_MAYMOVE      1
+#define MREMAP_FIXED        2
+#define MREMAP_DONTUNMAP    4
+
+#define MAP_ACCEPTED_FLAGS \
+    (MAP_TYPE | MAP_FIXED | MAP_ANONYMOUS | MAP_GROWSDOWN | \
+     MAP_DENYWRITE | MAP_EXECUTABLE | MAP_LOCKED | MAP_NORESERVE | \
+     MAP_POPULATE | MAP_NONBLOCK | MAP_STACK | MAP_HUGETLB | \
+     MAP_SYNC | MAP_FIXED_NOREPLACE | MAP_EXCL | MAP_UNINITIALIZED)
 
 #define LINUX_RB_AUTOBOOT      0x01234567
 #define LINUX_RB_HALT_SYSTEM   0xCdef0123
@@ -61,6 +115,7 @@
 #define SYS_FSTAT          5    /* fstat(fd, statbuf)           */
 #define SYS_LSEEK          8    /* lseek(fd, offset, whence)    */
 #define SYS_MMAP           9    /* mmap(addr, len, prot, flags, fd, off) */
+#define SYS_MPROTECT      10    /* mprotect(addr, len, prot) */
 #define SYS_MUNMAP        11    /* munmap(addr, len)            */
 #define SYS_BRK           12    /* brk(addr)                    */
 #define SYS_PIPE          22    /* pipe(int pipefd[2])          */
@@ -125,6 +180,7 @@
 #define SYS_2KOS_SETCURRENTUID 1135
 #define SYS_2KOS_SETCURRENTGID 1136
 #define SYS_2KOS_GDL           1140
+#define SYS_2KOS_BASECON_SHUTDOWN 1142
 
 
 #define SYSCALL_MAX            2048
@@ -142,7 +198,19 @@
 #define GDL_CMD_FILL_CIRCLE    8   /* A1=cx A2=cy A3=radius A4=argb          */
 #define GDL_CMD_DRAW_CIRCLE    9   /* A1=cx A2=cy A3=radius A4=argb          */
 #define GDL_CMD_BLIT           10  /* A1=x A2=y A3=w A4=h A5=user bitmap ptr */
-
+#define GDL_CMD_CREATE_LAYER    20
+#define GDL_CMD_DESTROY_LAYER   21
+#define GDL_CMD_SET_LAYER_POS   22
+#define GDL_CMD_SET_LAYER_VIS   23
+#define GDL_CMD_SET_LAYER_SIZE  24
+#define GDL_CMD_LAYER_FILL      25
+#define GDL_CMD_LAYER_BLIT      26
+#define GDL_CMD_LAYER_TEXT      27
+#define GDL_CMD_LAYER_RECT      28
+#define GDL_CMD_LAYER_PRESENT   29
+#define GDL_CMD_LAYER_FILL_RECT   30   /* A1=layer, A2=(y<<16)|x, A3=(h<<16)|w, A4=argb */
+#define GDL_CMD_LAYER_DRAW_STRING 31   /* A1=layer, A2=(y<<16)|x, A3=fg, A4=bg, A5=str */
+#define GDL_CMD_LAYER_DRAW_LINE   32   /* A1=layer, A2=(y0<<16)|x0, A3=(y1<<16)|x1, A4=argb */
 
 /* ============================================================================
  * struct linux_dirent64 — Linux layout.
@@ -376,6 +444,7 @@ UINT64 SysUnlinkAtHandler    (UINT64 DirFd, UINT64 PathPtr, UINT64 Flags);
 UINT64 SysBrkHandler         (UINT64 NewBrk);
 UINT64 SysMmapHandler        (UINT64 Addr, UINT64 Len, UINT64 Prot, UINT64 Flags, UINT64 Fd, UINT64 Off);
 UINT64 SysMunmapHandler      (UINT64 Addr, UINT64 Len);
+UINT64 SysMprotectHandler    (UINT64 Addr, UINT64 Len, UINT64 Prot);
 
 /* Pipe */
 UINT64 SysPipeHandler(UINT64 PipefdPtr);
@@ -395,6 +464,7 @@ UINT64 SysExitGroupHandler (UINT64 Code);
 UINT64 SysArchPrctlHandler (UINT64 Code, UINT64 Addr);
 UINT64 SysSetTidAddrHandler(UINT64 Ptr);
 UINT64 SysFutexHandler     (UINT64 Uaddr, UINT64 Op, UINT64 Val, UINT64 Timeout, UINT64 Uaddr2, UINT64 Val3);
+UINT64 SysExecveHandler(UINT64 PathPtr, UINT64 ArgvPtr, UINT64 EnvPtr);
 
 /* Exposed from Scheduler.c for fork. */
 EXTERN(VOLATILE INT, NextPid);
@@ -428,6 +498,6 @@ UINT64 Sys2KosKObjOpenHandler       (UINT64 PathPtr, UINT64 Access);
 UINT64 Sys2KosKObjCloseHandler      (UINT64 Handle);
 UINT64 Sys2KosKObjReadHandler       (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosKObjWriteHandler      (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
-
 UINT64 Sys2KosGdlHandler(UINT64 Cmd, UINT64 A1, UINT64 A2, UINT64 A3,
                          UINT64 A4, UINT64 A5);
+UINT64 Sys2KosBaseconShutdownHandler(VOID);

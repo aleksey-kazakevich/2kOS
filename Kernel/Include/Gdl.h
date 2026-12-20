@@ -7,7 +7,7 @@
 #include <Types.h>
 #include <List.h>
 
-#define GDL_MAX_LAYERS          8
+#define GDL_MAX_LAYERS          128
 #define GDL_MAX_DEVICES         4
 #define GDL_NAME_MAX            32
 #define GDL_MAX_DIRTY_RECTS     16
@@ -74,6 +74,7 @@ struct GdlLayer {
     BOOL             IsCursorLayer;
 
     BOOL             Opaque;
+    INT32            ZIndex;
 
     INT32            CursorX, CursorY;
     UINT32           CursorW, CursorH;
@@ -213,3 +214,7 @@ STATIC INLINE UINT32 GdlColorFromArgb(UINT32 A) { return A; }
 
 BOOL GdlIsInitialized(VOID);
 VOID GdlDump(VOID);
+
+INT  GdlAllocLayerSlot(GdlDevice *Dev);
+INT  GdlSetLayerZIndex(GdlLayer *L, INT32 Z);
+INT  GdlResizeLayer(GdlLayer *L, UINT32 W, UINT32 H);

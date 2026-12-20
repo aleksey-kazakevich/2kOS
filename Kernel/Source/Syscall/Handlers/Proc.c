@@ -411,3 +411,79 @@ UINT64 SysExitGroupHandler(UINT64 Code) {
     TaskExit((INT)Code);
     return 0;
 }
+
+UINT64 SysExecveHandler(UINT64 PathPtr, UINT64 ArgvPtr, UINT64 EnvPtr) {
+    (VOID)EnvPtr;
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    CHAR Path[PATH_MAX];
+    INT Rc = SyscallCopyStringFromUserBounded((CONST CHAR *)PathPtr,
+                                               Path, sizeof(Path));
+    if (Rc != 0) return SYSCALL_ERR((UINT64)(-Rc));
+
+    /* Resolve path through PATH */
+    CHAR Resolved[PATH_MAX];
+    if (EnvResolveExec(Path, Resolved, sizeof(Resolved)) != SUCCESS) {
+        /* Try as absolute path */
+        StrnCpy(Resolved, Path, sizeof(Resolved) - 1);
+    }
+
+    /* Read argv from user */
+    CONST CHAR *ArgV[32];
+    INT ArgC = 0;
+    UINT64 *UserArgv = (UINT64 *)(UINTPTR)ArgvPtr;
+    if (UserArgv) {
+        for (INT I = 0; I < 31; I++) {
+            UINT64 Ptr = 0;
+            if (SyscallCopyFromUser(&Ptr, &UserArgv[I], 8) != 0) break;
+            if (Ptr == 0) break;
+            CHAR Buf[256];
+            if (SyscallCopyStringFromUserBounded((CONST CHAR *)(UINTPTR)Ptr,
+                                                  Buf, sizeof(Buf)) != 0) break;
+            ArgV[ArgC] = StrDup(Buf);
+            ArgC++;
+        }
+    }
+    if (ArgC == 0) {
+        ArgV[0] = StrDup(Resolved);
+        ArgC = 1;
+    }
+
+    /* Load ELF */
+    UINT64 *Pml4 = NULLPTR;
+    UINT64 Entry = 0, Sp = 0, HeapStart = 0;
+
+    /* Check if it's a module reference */
+    if (StrnCmp(Resolved, "module:", 7) == 0) {
+        Rc = ElfLoadFromModule(Resolved + 7, &Pml4, &Entry, &Sp, &HeapStart,
+                               ArgC, ArgV);
+    } else {
+        VfsFile *File = NULLPTR;
+        Rc = VfsOpen(VfsCurrentDir, Resolved, VFS_O_READ, &File);
+        if (Rc == SUCCESS) {
+            Rc = ElfLoadFromFile(File, &Pml4, &Entry, &Sp, &HeapStart,
+                                 ArgC, ArgV);
+            VfsClose(File);
+        }
+    }
+
+    for (INT I = 0; I < ArgC; I++) MemoryFree((VOID *)ArgV[I]);
+
+    if (Rc != SUCCESS) return SYSCALL_ERR(ENOENT);
+
+    /* Replace current task's address space */
+    if (Cur->PageTable) PagingDestroyUserAddressSpace(Cur->PageTable);
+    Cur->PageTable = Pml4;
+    Cur->BrkStart = Cur->BrkCurrent = HeapStart;
+
+    /* Reset registers to entry point */
+    TaskFrame *Frame = Cur->Regs;
+    Frame->Rip = Entry;
+    Frame->Rsp = Sp;
+    Frame->Rdi = (UINT64)ArgC;
+    Frame->Rsi = 0; /* argv pointer is on the stack */
+
+    /* execve never returns on success */
+    return 0;
+}

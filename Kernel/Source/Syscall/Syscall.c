@@ -49,6 +49,7 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_BRK,    (SyscallFunction)SysBrkHandler);
     SyscallRegister(SYS_MMAP,   (SyscallFunction)SysMmapHandler);
     SyscallRegister(SYS_MUNMAP, (SyscallFunction)SysMunmapHandler);
+    SyscallRegister(SYS_MPROTECT, (SyscallFunction)SysMprotectHandler);
 
     /* Pipe */
     SyscallRegister(SYS_PIPE,  (SyscallFunction)SysPipeHandler);
@@ -68,6 +69,7 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_ARCH_PRCTL,     (SyscallFunction)SysArchPrctlHandler);
     SyscallRegister(SYS_SET_TID_ADDR,   (SyscallFunction)SysSetTidAddrHandler);
     SyscallRegister(SYS_FUTEX,          (SyscallFunction)SysFutexHandler);
+    SyscallRegister(SYS_EXECVE,     (SyscallFunction)SysExecveHandler);
 
     /* Credentials */
     SyscallRegister(SYS_GETUID,  (SyscallFunction)SysGetUidHandler);
@@ -96,7 +98,8 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_2KOS_STDERR_WRITE, (SyscallFunction)Sys2KosStderrWriteHandler);
     SyscallRegister(SYS_2KOS_STDWARN_WRITE,(SyscallFunction)Sys2KosStdwarnWriteHandler);
     SyscallRegister(SYS_2KOS_STDIN_READ,   (SyscallFunction)Sys2KosStdinReadHandler);
-
+    SyscallRegister(SYS_2KOS_BASECON_SHUTDOWN,
+                (SyscallFunction)Sys2KosBaseconShutdownHandler);
     SyscallRegister(SYS_2KOS_KOBJ_OPEN,  (SyscallFunction)Sys2KosKObjOpenHandler);
     SyscallRegister(SYS_2KOS_KOBJ_CLOSE, (SyscallFunction)Sys2KosKObjCloseHandler);
     SyscallRegister(SYS_2KOS_KOBJ_READ,  (SyscallFunction)Sys2KosKObjReadHandler);

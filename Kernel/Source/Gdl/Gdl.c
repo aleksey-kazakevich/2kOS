@@ -142,6 +142,14 @@ STATIC VOID GdlCollectDirty(GdlDevice *Dev, GdlBBox *B, BOOL FullRedraw) {
     if (FullRedraw) {
         B->Full = TRUE;
         B->Any = TRUE;
+        for (UINT32 Li = 0; Li < Dev->LayerCount; Li++) {
+            GdlLayer *L = &Dev->Layers[Li];
+            if (!L->Device) continue;
+            UINTPTR F = SpinLockAcquireIrq(&L->DirtyLock);
+            L->DirtyFull = FALSE;
+            L->DirtyCount = 0;
+            SpinLockReleaseIrq(&L->DirtyLock, F);
+        }
         return;
     }
 
@@ -231,28 +239,42 @@ STATIC VOID GdlFlattenRect(GdlDevice *Dev,
         MemCpy(Out + (USIZE)Row * W, Src, (USIZE)W * sizeof(UINT32));
     }
 
+    GdlLayer *Sorted[GDL_MAX_LAYERS];
+    UINT32 SortCount = 0;
     for (UINT32 Li = 1; Li < Dev->LayerCount; Li++) {
         GdlLayer *L = &Dev->Layers[Li];
         if (!L->Device || !L->Enabled || !L->Buffer) continue;
         if (L->IsCursorLayer) continue;
+        Sorted[SortCount++] = L;
+    }
 
+    for (UINT32 I = 1; I < SortCount; I++) {
+        GdlLayer *Key = Sorted[I];
+        INT32 KeyZ = Key->ZIndex;
+        INT32 J = (INT32)I - 1;
+        while (J >= 0 && Sorted[J]->ZIndex > KeyZ) {
+            Sorted[J + 1] = Sorted[J];
+            J--;
+        }
+        Sorted[J + 1] = Key;
+    }
+
+    for (UINT32 Si = 0; Si < SortCount; Si++) {
+        GdlLayer *L = Sorted[Si];
         UINT32 Lw = L->Mode.Width;
         UINT32 Lh = L->Mode.Height;
         UINT32 Lstride = L->Mode.Pitch / 4;
         if (Lstride == 0) Lstride = Lw;
-
         for (UINT32 Dy = 0; Dy < H; Dy++) {
             INT32 Sy = Y0 + (INT32)Dy;
             if (Sy < 0 || Sy >= (INT32)Lh) continue;
-
             UINT32 *SrcRow = L->Buffer + (UINT32)Sy * Lstride;
             UINT32 *DstRow = Out + (USIZE)Dy * W;
-
             for (UINT32 Dx = 0; Dx < W; Dx++) {
                 INT32 Sx = X0 + (INT32)Dx;
                 if (Sx < 0 || Sx >= (INT32)Lw) continue;
                 UINT32 Px = SrcRow[Sx];
-                if (Px == 0) continue;
+                if ((Px >> 24) == 0) continue; 
                 DstRow[Dx] = GdlBlendPixel(DstRow[Dx], Px);
             }
         }
@@ -305,6 +327,41 @@ STATIC INT GdlEnsureComposeBuf(UINT32 NeedPixels) {
     if (GComposeBuf) MemoryFree(GComposeBuf);
     GComposeBuf = NewBuf;
     GComposeCap = NewCap;
+    return SUCCESS;
+}
+
+INT GdlAllocLayerSlot(GdlDevice *Dev) {
+    if (!Dev) return -1;
+    for (UINT32 I = 1; I < GDL_MAX_LAYERS - 1; I++) {
+        if (!Dev->Layers[I].Device) return (INT)I;
+    }
+    return -1;
+}
+
+INT GdlSetLayerZIndex(GdlLayer *L, INT32 Z) {
+    if (!L || !L->Device) return NO_OBJECT;
+    L->ZIndex = Z;
+    GdlMarkFullDirty(L);
+    return SUCCESS;
+}
+
+INT GdlResizeLayer(GdlLayer *L, UINT32 W, UINT32 H) {
+    if (!L || !L->Device) return NO_OBJECT;
+    if (W == 0 || H == 0) return INCORRECT_VALUE;
+    if (W == L->Mode.Width && H == L->Mode.Height) return SUCCESS;
+    if (L->OwnBuffer && L->Buffer) {
+        MemoryFree(L->Buffer);
+        L->Buffer = NULLPTR;
+    }
+    USIZE Sz = (USIZE)H * (USIZE)W * sizeof(UINT32);
+    L->Buffer = (UINT32 *)MemoryAllocate(Sz);
+    if (!L->Buffer) return NO_MEMORY;
+    MemSet(L->Buffer, 0, Sz);
+    L->OwnBuffer = TRUE;
+    L->Mode.Width  = W;
+    L->Mode.Height = H;
+    L->Mode.Pitch  = W * sizeof(UINT32);
+    GdlMarkFullDirty(L);
     return SUCCESS;
 }
 
@@ -570,6 +627,7 @@ INT GdlCreateLayer(GdlDevice *Dev, UINT32 Index, CONST CHAR *Name) {
     L->Index  = Index;
     L->Device = Dev;
     L->Mode   = Dev->Mode;
+    L->ZIndex = (INT32)Index;
 
     if (Index == GDL_CURSOR_LAYER_INDEX) L->IsCursorLayer = TRUE;
 
