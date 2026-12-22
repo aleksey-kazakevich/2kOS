@@ -34,6 +34,12 @@ typedef enum {
 #define GDL_FLAG_VSYNC          (1u << 3)
 #define GDL_FLAG_DOUBLE_BUFFER  (1u << 4)
 
+/* Win95-style widget drawing */
+#define GDL_BTN_NORMAL   0
+#define GDL_BTN_PRESSED  1
+#define GDL_BTN_DISABLED 2
+#define GDL_BTN_FOCUS    3
+
 typedef struct {
     UINT32       Width;
     UINT32       Height;
@@ -75,6 +81,7 @@ struct GdlLayer {
 
     BOOL             Opaque;
     INT32            ZIndex;
+    INT32            PosX, PosY;
 
     INT32            CursorX, CursorY;
     UINT32           CursorW, CursorH;
@@ -158,6 +165,7 @@ INT  GdlDeleteLayer(GdlDevice *Dev, UINT32 Index);
 INT  GdlEnableLayer(GdlLayer *Layer);
 INT  GdlDisableLayer(GdlLayer *Layer);
 GdlLayer *GdlLayerOf(UINT32 Index);
+INT GdlSetLayerPosition(GdlLayer *L, INT32 X, INT32 Y);
 
 INT GdlFillRect(GdlLayer *Layer, INT32 X, INT32 Y,
                 UINT32 W, UINT32 H, UINT32 Argb);

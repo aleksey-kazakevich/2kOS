@@ -6,7 +6,9 @@
 #include <Time/Timer.h>
 #include <Lib/StdIo.h>
 #include <KObj/KObj.h>
+#include <Clipboard.h>
 #include <Io/StdIo.h>
+#include <Basecon.h>
 #include <Smp.h>
 
 EXTERN(Timer, GTimer);
@@ -273,4 +275,41 @@ UINT64 Sys2KosBaseconShutdownHandler(VOID) {
     if (Cur->Euid != 0) return SYSCALL_ERR(EPERM);
     BaseconShutdown(TRUE);
     return 0;
+}
+
+UINT64 Sys2KosClipboardSetHandler(UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (!IsUserPointer((VOID *)BufPtr)) return SYSCALL_ERR(EFAULT);
+    if (Size == 0) { ClipboardClear(); return 0; }
+    if (Size > CLIPBOARD_MAX_SIZE) Size = CLIPBOARD_MAX_SIZE;
+    CHAR *Buf = (CHAR *)MemoryAllocate(Size + 1);
+    if (!Buf) return SYSCALL_ERR(ENOMEM);
+    if (SyscallCopyFromUser(Buf, (CONST VOID *)BufPtr, Size) != 0) {
+        MemoryFree(Buf);
+        return SYSCALL_ERR(EFAULT);
+    }
+    Buf[Size] = '\0';
+    ClipboardSet(Buf, (UINT32)Size);
+    MemoryFree(Buf);
+    return 0;
+}
+
+UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (!IsUserPointer((VOID *)BufPtr)) return SYSCALL_ERR(EFAULT);
+    if (Size == 0) return 0;
+    if (Size > CLIPBOARD_MAX_SIZE) Size = CLIPBOARD_MAX_SIZE;
+    CHAR *Buf = (CHAR *)MemoryAllocate(Size);
+    if (!Buf) return SYSCALL_ERR(ENOMEM);
+    UINT32 Got = ClipboardGet(Buf, (UINT32)Size);
+    if (Got > 0) {
+        if (SyscallCopyToUser((VOID *)BufPtr, Buf, Got) != 0) {
+            MemoryFree(Buf);
+            return SYSCALL_ERR(EFAULT);
+        }
+    }
+    MemoryFree(Buf);
+    return (UINT64)Got;
 }

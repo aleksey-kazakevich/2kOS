@@ -240,6 +240,7 @@ VOID KMain(VOID) {
     BaseconStartConsoleThread();
     ChipsetInit();
     Ac97Init();
+    HdaInit();
     AudioInit();
     InitUsb();
     DiskCfgInit();

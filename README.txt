@@ -61,8 +61,8 @@ License
 Project Repository
 ------------------
 
-Main repository: https://github.com/[username]/2kos
-Issue tracker:   https://github.com/[username]/2kos/issues
+Main repository: https://github.com/aleksey-kazakevich/2kos
+Issue tracker:   https://github.com/aleksey-kazakevich/2kos/issues
 
 ----------------------------------------------------------------
 2kOS - Simple. Clean. From scratch.

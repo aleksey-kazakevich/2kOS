@@ -942,12 +942,9 @@ VOID BaseconProcessKey(UINT8 ScanCode, CHAR Ascii, UINT8 Modifiers, BOOL Pressed
         Buffer[0] = '\0';
 
     	GBasecon.Input.PromptRow = BASECON_PROMPT_ROW_INVALID;
-    	GBasecon.PromptPending   = TRUE;
 
         BOOL NeedRestart = !GBasecon.WaitingForProgram;
         SpinLockReleaseIrq(&GBasecon.Lock, Flags);
-
-        BaseconRequestPresent();
         if (Cb) Cb(CbBuffer, CbData);
         return;
     }

@@ -13,6 +13,7 @@
 #include <Security/LoginConf.h>
 #include <Drivers/Audio/Ac97.h>
 #include <Drivers/Acpi/Acpi.h>
+#include <Drivers/Audio/Hda.h>
 #include <Security/Session.h>
 #include <Drivers/Usb/Ohci.h>
 #include <Drivers/Ps2/Ps2.h>

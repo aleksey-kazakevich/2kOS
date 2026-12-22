@@ -11,6 +11,8 @@
 #include <PerCpu.h>
 #include <Fatal.h>
 #include <User.h>
+#include <Elf.h>
+#include <Env.h>
 
 EXTERN(SpinLock, GSchedLock);
 extern VOLATILE INT NextPid;

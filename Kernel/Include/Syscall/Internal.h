@@ -98,6 +98,33 @@
 
 #define WNOHANG 1
 
+#define WM_USER_STYLE_OVERLAPPED  0x00000001
+#define WM_USER_STYLE_CAPTION     0x00000002
+#define WM_USER_STYLE_CLOSEBOX    0x00000004
+#define WM_USER_STYLE_MINBOX      0x00000008
+#define WM_USER_STYLE_MAXBOX      0x00000010
+
+#define WM_USER_PAINT      0x000F
+#define WM_USER_CLOSE      0x0010
+#define WM_USER_LBUTTONDOWN 0x0201
+#define WM_USER_LBUTTONUP   0x0202
+#define WM_USER_MOUSEMOVE   0x0200
+#define WM_USER_KEYDOWN     0x0100
+#define WM_USER_DESTROY     0x0002
+
+typedef struct {
+    UINT64 Hwnd;
+    UINT32 Msg;
+    UINT64 WParam;
+    INT64  LParam;
+} WmUserMessage;
+
+typedef struct {
+    UINT64 Hwnd;
+    UINT32 LayerSlot;
+    INT32  X, Y, Width, Height;
+} WmCreateResult;
+
 
 /* ============================================================================
  * Linux-compatible system call numbers (x86_64).
@@ -118,6 +145,10 @@
 #define SYS_MPROTECT      10    /* mprotect(addr, len, prot) */
 #define SYS_MUNMAP        11    /* munmap(addr, len)            */
 #define SYS_BRK           12    /* brk(addr)                    */
+#define SYS_RT_SIGACTION   13
+#define SYS_RT_SIGPROCMASK 14
+#define SYS_RT_SIGRETURN   15
+#define SYS_KILL           62
 #define SYS_PIPE          22    /* pipe(int pipefd[2])          */
 #define SYS_GETPID        39    /* getpid()                     */
 #define SYS_CLONE         56   
@@ -181,6 +212,8 @@
 #define SYS_2KOS_SETCURRENTGID 1136
 #define SYS_2KOS_GDL           1140
 #define SYS_2KOS_BASECON_SHUTDOWN 1142
+#define SYS_2KOS_CLIPBOARD_SET 1160
+#define SYS_2KOS_CLIPBOARD_GET 1161
 
 
 #define SYSCALL_MAX            2048
@@ -501,3 +534,13 @@ UINT64 Sys2KosKObjWriteHandler      (UINT64 Handle, UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosGdlHandler(UINT64 Cmd, UINT64 A1, UINT64 A2, UINT64 A3,
                          UINT64 A4, UINT64 A5);
 UINT64 Sys2KosBaseconShutdownHandler(VOID);
+
+UINT64 SysKillHandler          (UINT64 Pid, UINT64 Signum);
+UINT64 SysRtSigActionHandler   (UINT64 Signum, UINT64 ActPtr,
+                                UINT64 OldActPtr, UINT64 Sigsetsize);
+UINT64 SysRtSigProcmaskHandler (UINT64 How, UINT64 SetPtr,
+                                UINT64 OldSetPtr, UINT64 Sigsetsize);
+UINT64 SysRtSigReturnHandler   (VOID);
+
+UINT64 Sys2KosClipboardSetHandler(UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size);

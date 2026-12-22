@@ -31,6 +31,16 @@ STATIC UINT32     *GComposeBuf = NULLPTR;
 STATIC UINT32      GComposeCap = 0;
 STATIC Mutex       GComposeLock;
 
+#define W95_BTNFACE      0xFFC0C0C0
+#define W95_BTNHILIGHT   0xFFFFFFFF
+#define W95_BTNSHADOW    0xFF808080
+#define W95_BTNDARK      0xFF404040
+#define W95_BTNTEXT      0xFF000000
+#define W95_WINDOW       0xFFFFFFFF
+#define W95_WINDOWTEXT   0xFF000000
+#define W95_HIGHLIGHT    0xFF000080
+#define W95_HILIGHTTEXT  0xFFFFFFFF
+
 /* ============================================================================
  * Init
  * ========================================================================== */
@@ -104,6 +114,14 @@ VOID GdlMarkFullDirty(GdlLayer *L) {
     L->DirtyFull = TRUE;
     L->DirtyCount = 0;
     SpinLockReleaseIrq(&L->DirtyLock, F);
+}
+
+INT GdlSetLayerPosition(GdlLayer *L, INT32 X, INT32 Y) {
+    if (!L || !L->Device) return NO_OBJECT;
+    L->PosX = X;
+    L->PosY = Y;
+    GdlMarkFullDirty(L);
+    return SUCCESS;
 }
 
 /* ============================================================================
@@ -265,13 +283,15 @@ STATIC VOID GdlFlattenRect(GdlDevice *Dev,
         UINT32 Lh = L->Mode.Height;
         UINT32 Lstride = L->Mode.Pitch / 4;
         if (Lstride == 0) Lstride = Lw;
+        INT32 LayerOffX = L->PosX;
+        INT32 LayerOffY = L->PosY;
         for (UINT32 Dy = 0; Dy < H; Dy++) {
-            INT32 Sy = Y0 + (INT32)Dy;
+            INT32 Sy = Y0 + (INT32)Dy - LayerOffY;
             if (Sy < 0 || Sy >= (INT32)Lh) continue;
             UINT32 *SrcRow = L->Buffer + (UINT32)Sy * Lstride;
             UINT32 *DstRow = Out + (USIZE)Dy * W;
             for (UINT32 Dx = 0; Dx < W; Dx++) {
-                INT32 Sx = X0 + (INT32)Dx;
+                INT32 Sx = X0 + (INT32)Dx - LayerOffX;
                 if (Sx < 0 || Sx >= (INT32)Lw) continue;
                 UINT32 Px = SrcRow[Sx];
                 if ((Px >> 24) == 0) continue; 
@@ -349,14 +369,22 @@ INT GdlResizeLayer(GdlLayer *L, UINT32 W, UINT32 H) {
     if (!L || !L->Device) return NO_OBJECT;
     if (W == 0 || H == 0) return INCORRECT_VALUE;
     if (W == L->Mode.Width && H == L->Mode.Height) return SUCCESS;
+    
     if (L->OwnBuffer && L->Buffer) {
         MemoryFree(L->Buffer);
         L->Buffer = NULLPTR;
     }
+    
     USIZE Sz = (USIZE)H * (USIZE)W * sizeof(UINT32);
     L->Buffer = (UINT32 *)MemoryAllocate(Sz);
     if (!L->Buffer) return NO_MEMORY;
-    MemSet(L->Buffer, 0, Sz);
+    
+    UINT32 *Buf = L->Buffer;
+    USIZE Count = Sz / 4;
+    for (USIZE I = 0; I < Count; I++) {
+        Buf[I] = 0xFFFFFFFFu;
+    }
+    
     L->OwnBuffer = TRUE;
     L->Mode.Width  = W;
     L->Mode.Height = H;
@@ -628,6 +656,8 @@ INT GdlCreateLayer(GdlDevice *Dev, UINT32 Index, CONST CHAR *Name) {
     L->Device = Dev;
     L->Mode   = Dev->Mode;
     L->ZIndex = (INT32)Index;
+    L->PosX = 0;
+    L->PosY = 0;
 
     if (Index == GDL_CURSOR_LAYER_INDEX) L->IsCursorLayer = TRUE;
 

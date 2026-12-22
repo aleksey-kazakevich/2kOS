@@ -105,6 +105,9 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_2KOS_KOBJ_READ,  (SyscallFunction)Sys2KosKObjReadHandler);
     SyscallRegister(SYS_2KOS_KOBJ_WRITE, (SyscallFunction)Sys2KosKObjWriteHandler);
 
+    SyscallRegister(SYS_2KOS_CLIPBOARD_SET, (SyscallFunction)Sys2KosClipboardSetHandler);
+	SyscallRegister(SYS_2KOS_CLIPBOARD_GET, (SyscallFunction)Sys2KosClipboardGetHandler);
+
     SyscallRegister(SYS_2KOS_GDL, (SyscallFunction)Sys2KosGdlHandler);
 
     StdOutPrintf("syscall: %d handlers registered\n", GSyscallCount);

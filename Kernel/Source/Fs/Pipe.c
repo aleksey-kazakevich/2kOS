@@ -10,17 +10,14 @@
  * ========================================================================== */
 INT PipeCreate(Pipe **OutPipe) {
     if (!OutPipe) RETURN(INCORRECT_VALUE);
-
     Pipe *P = (Pipe *)MemoryAllocate(sizeof(Pipe));
     if (!P) RETURN(NO_MEMORY);
     MemSet(P, 0, sizeof(Pipe));
-
     P->Buffer = (UINT8 *)MemoryAllocate(PIPE_BUF_SIZE);
     if (!P->Buffer) {
         MemoryFree(P);
         RETURN(NO_MEMORY);
     }
-
     P->Capacity   = PIPE_BUF_SIZE;
     P->Head       = 0;
     P->Tail       = 0;
@@ -28,10 +25,9 @@ INT PipeCreate(Pipe **OutPipe) {
     SpinLockInit(&P->Lock);
     P->ReadWaiters  = NULLPTR;
     P->WriteWaiters = NULLPTR;
-    P->ReadOpen     = 1;
-    P->WriteOpen    = 1;
+    P->ReadOpen     = 0;
+    P->WriteOpen    = 0;
     P->RefCount     = 1;
-
     *OutPipe = P;
     RETURN(SUCCESS);
 }
@@ -105,42 +101,24 @@ PipeEnd *PipeEndCreate(Pipe *P, BOOL IsReader) {
     E->P = P;
     E->IsReader = IsReader;
     PipeRef(P);
-    
     if (IsReader) {
         __sync_fetch_and_add(&P->ReadOpen, 1);
     } else {
         __sync_fetch_and_add(&P->WriteOpen, 1);
     }
-    
     return E;
 }
 
 VOID PipeEndDestroy(PipeEnd *End) {
     if (!End) return;
     if (End->P) {
-        /* Decrement the open count */
-        Pipe *P = End->P;
-        UINTPTR F = SpinLockAcquireIrq(&P->Lock);
-        if (End->IsReader) {
-            if (P->ReadOpen > 0) P->ReadOpen--;
-        } else {
-            if (P->WriteOpen > 0) P->WriteOpen--;
-        }
-        SpinLockReleaseIrq(&P->Lock, F);
-        
         PipeUnref(End->P);
     }
     MemoryFree(End);
 }
 
 /* ============================================================================
- * Read
- *
- * Linux semantics:
- *   - Returns as soon as ANY data is available (partial read is normal)
- *   - Blocks if empty and writers exist
- *   - Returns 0 (EOF) if empty and no writers
- *   - Returns -EAGAIN if O_NONBLOCK and empty
+ * Read — FIX: правильный паттерн ожидания (как в Linux wait_event)
  * ========================================================================== */
 INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
              UINT32 *OutRead, UINT32 Flags) {
@@ -152,18 +130,16 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
     Pipe *P = End->P;
     UINT8 *Out = (UINT8 *)Buf;
     UINT32 Total = 0;
-    BOOL NonBlock = (Flags & 00004000) != 0;   /* O_NONBLOCK */
+    BOOL NonBlock = (Flags & 00004000) != 0;
 
     while (Total < Size) {
         UINTPTR F = SpinLockAcquireIrq(&P->Lock);
 
-        /* ---- Wait for data ---- */
         while (P->Count == 0) {
             if (P->WriteOpen == 0) {
-                /* EOF — no writers left */
                 SpinLockReleaseIrq(&P->Lock, F);
                 *OutRead = Total;
-                RETURN(SUCCESS);
+                RETURN(SUCCESS);  /* EOF */
             }
             if (NonBlock) {
                 SpinLockReleaseIrq(&P->Lock, F);
@@ -171,19 +147,24 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
                 RETURN(-EAGAIN);
             }
 
-            /* Park ourselves until a writer wakes us */
             PipeWaitEntry Waiter;
+            Waiter.Task = GetCurrentTask();
+            Waiter.Next = NULLPTR;
             PipeAddReaderWaiter(P, &Waiter);
+            
+            Task *Cur = GetCurrentTask();
+            Cur->State = TASK_BLOCKED;
+            
             SpinLockReleaseIrq(&P->Lock, F);
 
-            TaskBlock();
-
+            LocalInterruptsEnable();
+            asm VOLATILE("sti; hlt; cli" ::: "memory");
+            
             F = SpinLockAcquireIrq(&P->Lock);
             PipeRemoveReaderWaiter(P, &Waiter);
-            /* loop re-checks P->Count */
+            Cur->State = TASK_RUNNING;
         }
 
-        /* ---- Copy data out of the ring ---- */
         UINT32 ToCopy = Size - Total;
         if (ToCopy > P->Count) ToCopy = P->Count;
 
@@ -199,15 +180,10 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
         P->Count -= ToCopy;
         Total += ToCopy;
 
-        /* Free space appeared — wake blocked writers */
         PipeWakeWriters(P);
 
         SpinLockReleaseIrq(&P->Lock, F);
 
-        /*
-         * Linux pipe read: return as soon as we have something.
-         * Do NOT try to fill the user buffer in one syscall.
-         */
         break;
     }
 
@@ -215,15 +191,6 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
     RETURN(SUCCESS);
 }
 
-/* ============================================================================
- * Write
- *
- * Linux semantics:
- *   - Blocks if full and readers exist
- *   - Returns -EPIPE if no readers (and no data written yet)
- *   - Returns -EAGAIN if O_NONBLOCK and full
- *   - Writes as much as fits; may be partial
- * ========================================================================== */
 INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
               UINT32 *OutWritten, UINT32 Flags) {
     if (!End || !End->P || !Buf || !OutWritten) RETURN(INCORRECT_VALUE);
@@ -246,7 +213,6 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
             RETURN(-EPIPE);
         }
 
-        /* ---- Wait for space ---- */
         while (P->Count == P->Capacity) {
             if (NonBlock) {
                 SpinLockReleaseIrq(&P->Lock, F);
@@ -255,15 +221,22 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
             }
 
             PipeWaitEntry Waiter;
+            Waiter.Task = GetCurrentTask();
+            Waiter.Next = NULLPTR;
             PipeAddWriterWaiter(P, &Waiter);
+            
+            Task *Cur = GetCurrentTask();
+            Cur->State = TASK_BLOCKED;
+            
             SpinLockReleaseIrq(&P->Lock, F);
 
-            TaskBlock();
-
+            LocalInterruptsEnable();
+            asm VOLATILE("sti; hlt; cli" ::: "memory");
+            
             F = SpinLockAcquireIrq(&P->Lock);
             PipeRemoveWriterWaiter(P, &Waiter);
+            Cur->State = TASK_RUNNING;
 
-            /* Re-check broken pipe after wakeup */
             if (P->ReadOpen == 0) {
                 SpinLockReleaseIrq(&P->Lock, F);
                 if (Total > 0) { *OutWritten = Total; RETURN(SUCCESS); }
@@ -271,7 +244,6 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
             }
         }
 
-        /* ---- Copy data into the ring ---- */
         UINT32 Space = P->Capacity - P->Count;
         UINT32 ToCopy = Size - Total;
         if (ToCopy > Space) ToCopy = Space;
@@ -288,7 +260,6 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
         P->Count += ToCopy;
         Total += ToCopy;
 
-        /* Data appeared — wake blocked readers */
         PipeWakeReaders(P);
 
         SpinLockReleaseIrq(&P->Lock, F);
@@ -298,29 +269,32 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
     RETURN(SUCCESS);
 }
 
-/* ============================================================================
- * Close an end
- *
- * Decrements ReadOpen or WriteOpen. If the last end of one side is closed,
- * wakes all waiters on the other side so they can see EOF / EPIPE.
- * ========================================================================== */
 VOID PipeCloseEnd(PipeEnd *End) {
     if (!End || !End->P) return;
     Pipe *P = End->P;
-    
+
     UINTPTR F = SpinLockAcquireIrq(&P->Lock);
-    BOOL WasLastReader = (End->IsReader && P->ReadOpen == 1);
-    BOOL WasLastWriter = (!End->IsReader && P->WriteOpen == 1);
+
+    BOOL WasLastReader = FALSE;
+    BOOL WasLastWriter = FALSE;
+    if (End->IsReader) {
+        if (P->ReadOpen > 0) P->ReadOpen--;
+        WasLastReader = (P->ReadOpen == 0);
+    } else {
+        if (P->WriteOpen > 0) P->WriteOpen--;
+        WasLastWriter = (P->WriteOpen == 0);
+    }
+
+    MemoryFree(End);
+
     SpinLockReleaseIrq(&P->Lock, F);
-    
-    /* Destroy the end (decrements counters) */
-    PipeEndDestroy(End);
-    
-    /* Wake waiters if this was the last end of its type */
+
     if (WasLastReader) {
-        PipeWakeWriters(P);  /* Writers see EPIPE */
+        PipeWakeWriters(P);
     }
     if (WasLastWriter) {
-        PipeWakeReaders(P);  /* Readers see EOF */
+        PipeWakeReaders(P);
     }
+
+    PipeUnref(P);
 }

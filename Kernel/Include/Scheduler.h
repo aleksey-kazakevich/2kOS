@@ -1,10 +1,7 @@
 #pragma once
 
-#include <Fs/FdTable.h>
-#include <KObj/KObj.h>
-#include <Fs/Vfs.h>
+#include <Task/Task.h>
 #include <Types.h>
-#include <User.h>
 #include <List.h>
 
 #define USER_CS   0x1B
@@ -43,119 +40,6 @@ STATIC INLINE INT WeightToNice(UINT32 Weight) {
     }
     return NICE_MAX;
 }
-
-typedef enum {
-    TASK_RUNNING,
-    TASK_READY,
-    TASK_BLOCKED,
-    TASK_ZOMBIE
-} TaskState;
-
-typedef struct TaskFrame {
-    UINT64 Rax;
-    UINT64 Rcx;
-    UINT64 Rdx;
-    UINT64 Rbx;
-    UINT64 Rbp;
-    UINT64 Rsi;
-    UINT64 Rdi;
-    UINT64 R8;
-    UINT64 R9;
-    UINT64 R10;
-    UINT64 R11;
-    UINT64 R12;
-    UINT64 R13;
-    UINT64 R14;
-    UINT64 R15;
-    UINT64 Rip;
-    UINT64 Cs;
-    UINT64 Rflags;
-    UINT64 Rsp;
-    UINT64 Ss;
-} TaskFrame;
-
-typedef struct Task {
-    UINT8 FpuState[512] ATTRIBUTE(aligned(16));
-    INT Pid;
-    INT ParentPid;
-    TaskState State;
-    TaskFrame *Regs;
-    VOID *KernelStack;
-    USIZE KernelStackSize;
-    INT ExitCode;
-
-    struct Task *ChildList;
-    struct Task *ChildNext;
-    struct Task *ChildPrev;
-
-    UINT64 FsBase;
-
-    /* Global ring of all tasks (to bypass / kill / list) */
-    struct Task *Next;
-    /* Local ring runqueue CPU (for scheduling) */
-    struct Task *RunNext;
-
-    struct Task *ZombieNext;
-    CHAR Name[32];
-    VOID *UserData;
-    UINT64 *PageTable;
-    BOOL IsUser;
-    UINT64 BrkStart;
-    UINT64 BrkCurrent;
-    UINT64 BrkMax;
-
-    /* === CFS === */
-    INT      Nice;
-    UINT32   Weight;
-    UINT64   Vruntime;
-    UINT64   ExecTicks;
-    UINT64   WakeupTick;
-    UINT64   LastRunTick;      /* when was the last time RUNNING */
-    BOOL     InRing;           /* physically in the global TaskRing */
-    BOOL     OnRunQueue;       /* in per-CPU RunQueue */
-
-    /* === Load balancing === */
-    INT32    Cpu;              /* current/last CPU; -1 = migrating */
-    UINT32   CpuAffinity;      /* bitmask of valid CPUs; 0 = any */
-
-    KObjHandle KObjHandles[KOBJ_HANDLE_MAX];
-
-    struct KObj *StdoutObj;
-    struct KObj *StderrObj;
-    struct KObj *StdwarnObj;
-    struct KObj *StdinObj;
-
-    FdTable Fds;
-
-    /* UNIX-style credentials. */
-    UINT32 Uid;
-    UINT32 Gid;
-    UINT32 Euid;
-    UINT32 Egid;
-    UINT32 Suid;
-    UINT32 Sgid;
-    UINT32 Groups[USER_MAX_GROUPS_PER_TASK];
-    UINT32 GroupCount;
-
-    struct VfsInode *Cwd;
-} ATTRIBUTE(aligned(16)) Task;
-
-typedef struct {
-    INT Pid;
-    TaskState State;
-    CHAR Name[32];
-} TaskInfo;
-
-typedef struct {
-    INT      Pid;
-    TaskState State;
-    CHAR     Name[32];
-    INT      Nice;
-    UINT32   Weight;
-    UINT64   Vruntime;
-    UINT64   ExecTicks;
-    INT32    Cpu;
-} TaskInfoEx;
 
 VOID SchedulerInit(VOID);
 VOID SchedulerInitPerCpu(UINT32 CpuIndex);   /* called from SmpInit/ApEntry */

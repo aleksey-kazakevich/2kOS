@@ -1,6 +1,8 @@
 #include <Syscall/Internal.h>
 #include <Mem/Allocator.h>
+#include <Time/Timer.h>
 #include <Lib/String.h>
+#include <Lib/StdIo.h>
 #include <Gdl.h>
 
 #define GDL_MAX_STRING_LEN   4096
