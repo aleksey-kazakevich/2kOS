@@ -158,7 +158,7 @@ STATIC VOID UsbPollTask(VOID) {
     for (;;) {
         TimerSleep(100); 
         UsbHubPollAll();
-        UsbHidMousePollAll();
+        //UsbHidMousePollAll();
     }
     TaskExit(0);
 }
@@ -170,8 +170,12 @@ VOID InitUsb(VOID) {
         return;
     }
     UsbHubInit();
-    if (XhciInit() != SUCCESS)
+    if (XhciInit() != SUCCESS) {
         StdWarnPrintf("no xHCI controllers found\n");
+    }
+    if (UhciInit() != SUCCESS) {
+        StdWarnPrintf("no UHCI controllers found\n");
+    }
     UsbHidMouseInit();
     UsbMassStorageInit();
     TaskCreate(UsbPollTask, KSTACK_SIZE, "usb-poll");

@@ -16,6 +16,7 @@
 #include <Drivers/Acpi/Acpi.h>
 #include <Drivers/Audio/Hda.h>
 #include <Security/Session.h>
+#include <Drivers/Usb/Uhci.h>
 #include <Drivers/Ps2/Ps2.h>
 #include <Drivers/Cpu/Cpu.h>
 #include <Network/Network.h>

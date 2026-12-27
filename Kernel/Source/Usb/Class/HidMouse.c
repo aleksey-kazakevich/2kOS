@@ -184,6 +184,11 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
     UINT32 UsageMin = 0, UsageMax = 0;
     BOOL   HasUsageRange = FALSE;
 
+    /* Collection tracking: parse fields only inside Generic Desktop -> Mouse */
+    BOOL  InMouseCollection = FALSE;
+    UINT8 CollectionDepth = 0;
+    UINT8 MouseCollectionDepth = 0;
+
     /* Push/Pop stack (Global only) */
     HidGlobalFrame Stack[HID_MAX_PUSH_POP];
     INT StackPtr = 0;
@@ -208,7 +213,7 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
 
         /* Short item: decode size */
         UINT8 SizeCode = Prefix & 0x03;
-        UINT8 Size = (SizeCode == 3) ? 4 : SizeCode;   /* 3 → 4 bytes */
+        UINT8 Size = (SizeCode == 3) ? 4 : SizeCode;   /* 3 -> 4 bytes */
         UINT8 Type = (Prefix >> 2) & 0x03;
         UINT8 Tag  = (Prefix >> 4) & 0x0F;
 
@@ -239,12 +244,11 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
             case HID_MAIN_FEATURE: {
                 UINT8 ReportType = (UINT8)(Tag - HID_MAIN_INPUT + 1);
                 HidProcessMainItem(Out, ReportType, UnsignedVal,
-                   		UsagePage, LogicalMin, LogicalMax,
-                   		ReportSize, ReportCount, ReportId,
-                   		BitOffsetPerId,
-                   		Usages, UsageCount, UsageMin, UsageMax,
-                   		HasUsageRange);
-                /* Reset Local state after Main item */
+                                   UsagePage, LogicalMin, LogicalMax,
+                                   ReportSize, ReportCount, ReportId,
+                                   BitOffsetPerId,
+                                   Usages, UsageCount, UsageMin, UsageMax,
+                                   HasUsageRange);
                 UsageCount = 0;
                 UsageMin = 0;
                 UsageMax = 0;
@@ -253,7 +257,6 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
             }
             case HID_MAIN_COLLECTION:
             case HID_MAIN_END_COLLECTION:
-                /* Reset Local state */
                 UsageCount = 0;
                 UsageMin = 0;
                 UsageMax = 0;
@@ -261,6 +264,7 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
                 break;
             }
             break;
+
 
         case HID_ITEM_TYPE_GLOBAL:
             switch (Tag) {
@@ -273,9 +277,7 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
             case HID_GLOBAL_LOGICAL_MAX: {
                 LogicalMax = SignedVal;
                 if (LogicalMin >= 0 && LogicalMax < LogicalMin) {
-                    if (Size == 1)      LogicalMax = (INT32)UnsignedVal;
-                    else if (Size == 2) LogicalMax = (INT32)UnsignedVal;
-                    else                LogicalMax = (INT32)UnsignedVal;
+                    LogicalMax = (INT32)UnsignedVal;
                 }
                 break;
             }
@@ -326,36 +328,35 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
             }
             break;
 
-        	case HID_ITEM_TYPE_LOCAL:
-            	switch (Tag) {
-            	case HID_LOCAL_USAGE:
-                	if (UsageCount < HID_MAX_LOCAL_USAGES) {
-                    	if (Size == 4) {
-                        	Usages[UsageCount++] = UnsignedVal;
-                    	} else {
-                        	Usages[UsageCount++] = ((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF);
-                    	}
-                	}
-                	break;
-            	case HID_LOCAL_USAGE_MIN:
-                	UsageMin = (Size == 4) ? UnsignedVal : (((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF));
-                	HasUsageRange = TRUE;
-                	break;
-            	case HID_LOCAL_USAGE_MAX:
-                	UsageMax = (Size == 4) ? UnsignedVal : (((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF));
-                	HasUsageRange = TRUE;
-                	break;
-            	}
-            	break;
+        case HID_ITEM_TYPE_LOCAL:
+            switch (Tag) {
+            case HID_LOCAL_USAGE:
+                if (UsageCount < HID_MAX_LOCAL_USAGES) {
+                    if (Size == 4) {
+                        Usages[UsageCount++] = UnsignedVal;
+                    } else {
+                        Usages[UsageCount++] = ((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF);
+                    }
+                }
+                break;
+            case HID_LOCAL_USAGE_MIN:
+                UsageMin = (Size == 4) ? UnsignedVal : (((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF));
+                HasUsageRange = TRUE;
+                break;
+            case HID_LOCAL_USAGE_MAX:
+                UsageMax = (Size == 4) ? UnsignedVal : (((UINT32)UsagePage << 16) | (UnsignedVal & 0xFFFF));
+                HasUsageRange = TRUE;
+                break;
             }
+            break;
+        }
     }
 
-    /* Compute total report size */
-    UINT16 MaxBits = 0;
-    for (UINT8 I = 0; I < HID_MAX_REPORT_IDS; I++) {
-        if (BitOffsetPerId[I][1] > MaxBits) MaxBits = BitOffsetPerId[I][1];
-    }
-    if (Out->HasReportId) MaxBits += 8;   /* Report ID byte */
+    /* Compute report size specifically for the Mouse Report ID */
+    UINT8 MouseRepId = (Out->HasX && Out->Fields[Out->XFieldIdx].ReportId < HID_MAX_REPORT_IDS)
+                     ? Out->Fields[Out->XFieldIdx].ReportId : 0;
+    UINT16 MaxBits = BitOffsetPerId[MouseRepId][1];
+    if (Out->HasReportId && MouseRepId != 0) MaxBits += 8;
     Out->ReportSizeBits  = MaxBits;
     Out->ReportSizeBytes = (MaxBits + 7) / 8;
 
@@ -413,14 +414,17 @@ STATIC VOID HidMouseIrqComplete(Urb *U) {
     if (U->Status == USB_STATUS_OK && U->ActualLen > 0) {
         HidMouseProcessReport(Hid, Hid->ReportBuf, U->ActualLen);
     } else if (U->Status != USB_STATUS_OK && U->Status != USB_STATUS_CANCELED) {
-        StdWarnPrintf("hid: irq urb error (%d)\n", U->Status);
+        // StdWarnPrintf("hid: irq urb error (%d)\n", U->Status);
     }
 
     if (Hid->Active) {
+        UINT32 XferLen = (Hid->MaxPacket > 0 && Hid->MaxPacket <= sizeof(Hid->ReportBuf))
+                       ? Hid->MaxPacket : Hid->Desc.ReportSizeBytes;
         U->TransferBuffer = Hid->ReportBuf;
-        U->TransferLen    = Hid->Desc.ReportSizeBytes;
+        U->TransferLen    = XferLen;
         UsbSubmitUrb(U);
     }
+
 }
 
 
@@ -446,31 +450,10 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         }
     }
     if (!IntInEp) {
-        StdErrPrintf("hid: no interrupt IN endpoint\n");
-        RETURN(DEVICE_INVALID);
+        RETURN(NOT_SUPPORTED);
     }
 
-    /* Allocate HidMouse */
-    if (GHidMouseCount >= HID_MOUSE_MAX) {
-        StdErrPrintf("hid: too many HID mice\n");
-        RETURN(NO_MEMORY);
-    }
-    HidMouse *Hid = &GHidMice[GHidMouseCount];
-    MemSet(Hid, 0, sizeof(HidMouse));
-    SpinLockInit(&Hid->Lock);
-    Hid->Dev       = Dev;
-    Hid->Intf      = Intf;
-    Hid->IntInEp   = IntInEp;
-    Hid->MaxPacket = IntInEp->MaxPacket;
-    Hid->Interval  = IntInEp->Interval;
-    Hid->PipeIn    = UsbCreatePipe(Dev->DevNum,
-                                   IntInEp->Desc.bEndpointAddress & 0x0F,
-                                   USB_DIR_IN,
-                                   Dev->Speed,
-                                   Hid->MaxPacket,
-                                   USB_EP_INTERRUPT);
-
-    /* Read HID Report Descriptor */
+    /* Read HID Report Descriptor BEFORE allocating a mouse slot */
     UINT8 DescBuf[512];
     UINT32 Pipe = UsbCreatePipe(Dev->DevNum, 0, USB_DIR_IN,
                                 Dev->Speed, Dev->MaxPacketSize0,
@@ -485,17 +468,54 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         RETURN(Rc);
     }
 
-    /* Parse report descriptor */
-    Rc = HidParseReportDescriptor(DescBuf, (UINT32)Rc, &Hid->Desc);
+    /* Parse into local struct first */
+    HidReportDesc ParsedDesc;
+    Rc = HidParseReportDescriptor(DescBuf, (UINT32)Rc, &ParsedDesc);
     if (Rc != SUCCESS) {
         StdErrPrintf("hid: report descriptor parse failed (%d)\n", Rc);
         RETURN(Rc);
     }
 
-    if (!Hid->Desc.HasX || !Hid->Desc.HasY) {
-        StdErrPrintf("hid: report descriptor missing X/Y fields\n");
-        RETURN(DEVICE_INVALID);
+    /* Not a mouse (e.g. keyboard or consumer control interface) — exit without leaking a slot */
+    if (!ParsedDesc.HasX || !ParsedDesc.HasY) {
+        RETURN(NOT_SUPPORTED);
     }
+
+    /* Boot protocol mice are always relative */
+    if (Hi->Desc.bInterfaceSubClass == HID_SUBCLASS_BOOT &&
+        Hi->Desc.bInterfaceProtocol == HID_PROTOCOL_MOUSE) {
+        ParsedDesc.IsAbsolute = FALSE;
+    }
+
+    /* Now find a free slot in GHidMice */
+    HidMouse *Hid = NULLPTR;
+    UINT32 SlotIdx = 0;
+    for (UINT32 I = 0; I < HID_MOUSE_MAX; I++) {
+        if (!GHidMice[I].Active && GHidMice[I].Dev == NULLPTR) {
+            Hid = &GHidMice[I];
+            SlotIdx = I;
+            break;
+        }
+    }
+    if (!Hid) {
+        StdErrPrintf("hid: too many HID mice\n");
+        RETURN(NO_MEMORY);
+    }
+
+    MemSet(Hid, 0, sizeof(HidMouse));
+    SpinLockInit(&Hid->Lock);
+    Hid->Desc      = ParsedDesc;
+    Hid->Dev       = Dev;
+    Hid->Intf      = Intf;
+    Hid->IntInEp   = IntInEp;
+    Hid->MaxPacket = IntInEp->MaxPacket;
+    Hid->Interval  = IntInEp->Interval;
+    Hid->PipeIn    = UsbCreatePipe(Dev->DevNum,
+                                   IntInEp->Desc.bEndpointAddress & 0x0F,
+                                   USB_DIR_IN,
+                                   Dev->Speed,
+                                   Hid->MaxPacket,
+                                   USB_EP_INTERRUPT);
 
     StdOutPrintf("hid: mouse dev=%u report=%u bytes, %s, buttons=%u%s\n",
                  Dev->DevNum, Hid->Desc.ReportSizeBytes,
@@ -503,24 +523,29 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
                  Hid->Desc.ButtonCount,
                  Hid->Desc.HasReportId ? " (has report ID)" : "");
 
-    /* SET_IDLE = 0 (report every change) */
+    /* SET_IDLE = 0 (ignore STALL as mice often do not implement Set_Idle) */
     Rc = UsbControlMsg(Dev, Pipe, HID_REQ_SET_IDLE,
                        USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
                        0, Hi->Desc.bInterfaceNumber,
                        NULLPTR, 0, 1000);
-    if (Rc < 0) {
+    if (Rc < 0 && Rc != USB_STATUS_STALL) {
         StdWarnPrintf("hid: SET_IDLE failed (%d), continuing\n", Rc);
     }
 
     Hid->IrqUrb = UsbAllocUrb(0);
     if (!Hid->IrqUrb) {
+        Hid->Dev = NULLPTR;
         StdErrPrintf("hid: failed to allocate IRQ URB\n");
         RETURN(NO_MEMORY);
     }
+
+    UINT32 XferLen = (Hid->MaxPacket > 0 && Hid->MaxPacket <= sizeof(Hid->ReportBuf))
+                   ? Hid->MaxPacket : Hid->Desc.ReportSizeBytes;
+
     Hid->IrqUrb->Dev            = Dev;
     Hid->IrqUrb->Pipe           = Hid->PipeIn;
     Hid->IrqUrb->TransferBuffer = Hid->ReportBuf;
-    Hid->IrqUrb->TransferLen    = Hid->Desc.ReportSizeBytes;
+    Hid->IrqUrb->TransferLen    = XferLen;
     Hid->IrqUrb->Complete       = HidMouseIrqComplete;
     Hid->IrqUrb->Context        = Hid;
 
@@ -533,6 +558,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
     Rc = UsbSubmitUrb(Hid->IrqUrb);
     if (Rc != SUCCESS) {
         Hid->Active = FALSE;
+        Hid->Dev = NULLPTR;
         UsbFreeUrb(Hid->IrqUrb);
         Hid->IrqUrb = NULLPTR;
         StdErrPrintf("hid: failed to submit IRQ URB (%d)\n", Rc);
@@ -540,7 +566,9 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
     }
 
     Intf->DriverPriv = Hid;
-    GHidMouseCount++;
+    if (SlotIdx >= GHidMouseCount) {
+        GHidMouseCount = SlotIdx + 1;
+    }
 
     StdOutPrintf("hid: mouse %u initialized\n", Dev->DevNum);
     RETURN(SUCCESS);
@@ -558,9 +586,12 @@ STATIC VOID HidMouseDisconnect(UsbDevice *Dev, UsbInterface *Intf) {
         UsbFreeUrb(Hid->IrqUrb);
         Hid->IrqUrb = NULLPTR;
     }
+    Hid->Dev = NULLPTR;
+    Hid->Intf = NULLPTR;
     StdOutPrintf("hid: mouse dev=%u disconnected\n", Dev->DevNum);
     Intf->DriverPriv = NULLPTR;
 }
+
 
 /* ==========================================================================
  * Mouse driver: process one report
