@@ -681,7 +681,7 @@ def run_build():
             sys.exit(1)
         bios_size = iso_path_bios.stat().st_size
         dst_bios = ISO_OUT_DIR / ISO_BIOS_NAME
-        shutil.copy2(iso_path_bios, dst_bios)
+        shutil.copyfile(iso_path_bios, dst_bios)
         ok(f"{ISO_BIOS_NAME:<12} {fmt_size(bios_size):>10}  →  {dst_bios}")
 
         # UEFI
@@ -695,7 +695,7 @@ def run_build():
             sys.exit(1)
         uefi_size = iso_path_uefi.stat().st_size
         dst_uefi = ISO_OUT_DIR / ISO_UEFI_NAME
-        shutil.copy2(iso_path_uefi, dst_uefi)
+        shutil.copyfile(iso_path_uefi, dst_uefi)
         ok(f"{ISO_UEFI_NAME:<12} {fmt_size(uefi_size):>10}  →  {dst_uefi}")
     finally:
         if BUILD_TMP.exists():

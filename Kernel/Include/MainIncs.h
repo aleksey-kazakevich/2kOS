@@ -1,6 +1,7 @@
 #include <Drivers/Irq/Apic/Ioapic.h>
 #include <Drivers/Ps2/Ps2Keyboard.h>
 #include <Drivers/Irq/Apic/Apic.h>
+#include <Drivers/Usb/Xhci/Xhci.h>
 #include <Drivers/Ps2/Ps2Mouse.h>
 #include <Drivers/Disk/DiskMgr.h>
 #include <Drivers/Disk/IsoFile.h>
@@ -15,7 +16,6 @@
 #include <Drivers/Acpi/Acpi.h>
 #include <Drivers/Audio/Hda.h>
 #include <Security/Session.h>
-#include <Drivers/Usb/Ohci.h>
 #include <Drivers/Ps2/Ps2.h>
 #include <Drivers/Cpu/Cpu.h>
 #include <Network/Network.h>
@@ -49,6 +49,7 @@
 #include <Crypto/Rng.h>
 #include <FontAccess.h>
 #include <Usb/UsbHub.h>
+#include <Usb/UsbHid.h>
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Cmd/Mount.h>
@@ -66,8 +67,8 @@
 #include <Fs/Fat32.h>
 #include <Cmd/User.h>
 #include <Cmd/Sudo.h>
-#include <Asm/Cpu.h>
 #include <Usb/Usb.h>
+#include <Asm/Cpu.h>
 #include <KDriver.h>
 #include <Basecon.h>
 #include <CmdLine.h>

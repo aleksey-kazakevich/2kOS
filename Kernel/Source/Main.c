@@ -158,26 +158,23 @@ STATIC VOID UsbPollTask(VOID) {
     for (;;) {
         TimerSleep(100); 
         UsbHubPollAll();
+        UsbHidMousePollAll();
     }
     TaskExit(0);
 }
 
 VOID InitUsb(VOID) {
     StdOutPrintf("usb: initializing stack... ");
-
     if (UsbInit() != SUCCESS) {
         StdErrPrintf("failed (core init)\n");
         return;
     }
-
     UsbHubInit();
-
-    if (OhciInit() != SUCCESS) {
-        StdWarnPrintf("no OHCI controllers found\n");
-    }
-
+    if (XhciInit() != SUCCESS)
+        StdWarnPrintf("no xHCI controllers found\n");
+    UsbHidMouseInit();
+    UsbMassStorageInit();
     TaskCreate(UsbPollTask, KSTACK_SIZE, "usb-poll");
-
     StdOutPrintf("done\n");
 }
 
@@ -243,6 +240,7 @@ VOID KMain(VOID) {
     HdaInit();
     AudioInit();
     InitUsb();
+    for (;;);
     DiskCfgInit();
     EnsureRootFallback();
     NormalizeCwd();
@@ -331,11 +329,11 @@ VOID KMain(VOID) {
     
     extern BOOL BaseconEnabled;
     extern Task *GConsoleOutTask;
-    COMLOG("[1] pre-bootscr: BaseconEnabled=%d kconsole=%p",
-     	BaseconEnabled, GConsoleOutTask);
     BootScreenShutdown();
     BaseconSetEnabled(TRUE);
     SessionStart();
+    
+    CmdExecute("diskmgr list");
     
     for (;;) Halt();
 }
