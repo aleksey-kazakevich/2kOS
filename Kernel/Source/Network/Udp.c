@@ -19,8 +19,8 @@ UINT16 UdpChecksum(UdpHeader *Udp, UINT32 Len, UINT32 Src, UINT32 Dst) {
     UINT32 Sum = 0;
     UINT8 *P;
 
-    P = (UINT8*)&Src;  Sum += (P[0] << 8) | P[1]; Sum += (P[2] << 8) | P[3];
-    P = (UINT8*)&Dst;  Sum += (P[0] << 8) | P[1]; Sum += (P[2] << 8) | P[3];
+	Sum += (Src >> 16) & 0xFFFF; Sum += Src & 0xFFFF;
+	Sum += (Dst >> 16) & 0xFFFF; Sum += Dst & 0xFFFF;
     Sum += 0;
     Sum += IPV4_PROTO_UDP;
     Sum += Len;

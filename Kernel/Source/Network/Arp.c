@@ -149,14 +149,14 @@ INT ArpOutput(NetworkDevice *Dev, UINT16 Op, UINT32 TargetIp,
     Arp->Op  = Htons(Op);
 
     MemCpy(Arp->Sha, Dev->MacAddr, NETWORK_ETH_ALEN);
-    Arp->Spa = *(UINT32*)Dev->IpAddr;
+    Arp->Spa = Htonl(*(UINT32*)Dev->IpAddr);
 
     if (TargetMac) {
         MemCpy(Arp->Tha, TargetMac, NETWORK_ETH_ALEN);
     } else {
         MemSet(Arp->Tha, 0, NETWORK_ETH_ALEN);
     }
-    Arp->Tpa = TargetIp;
+    Arp->Tpa = Htonl(TargetIp); 
 
     UINT8 DestMac[NETWORK_ETH_ALEN];
     if (TargetMac) {
@@ -176,12 +176,10 @@ INT ArpOutput(NetworkDevice *Dev, UINT16 Op, UINT32 TargetIp,
 
 INT ArpResolve(NetworkDevice *Dev, UINT32 Ip, UINT8 *MacOut) {
     if (!Dev || !MacOut) return INCORRECT_VALUE;
-
-        if (ArpCacheLookup(Ntohl(Ip), MacOut)) return SUCCESS;
+    if (ArpCacheLookup(Ip, MacOut)) return SUCCESS;
 
     INT Rc = ArpOutput(Dev, ARP_OP_REQUEST, Ip, NULLPTR);
     if (Rc != SUCCESS) return Rc;
-
     return NOT_FOUND;
 }
 
@@ -214,9 +212,9 @@ VOID ArpInput(NetworkBuf *Buf, NetworkDevice *Dev) {
         return;
     }
 
-    UINT32 SenderIp     = Arp->Spa;                          /* host */
-    UINT32 TargetIpHost = Arp->Tpa;                          /* host */
-    UINT32 MyIpH        = Ntohl(*(UINT32*)Dev->IpAddr);      /* host */
+	UINT32 SenderIp     = Ntohl(Arp->Spa);                   /* host-order */
+	UINT32 TargetIpHost = Ntohl(Arp->Tpa);                   /* host-order */
+	UINT32 MyIpH        = *(UINT32*)Dev->IpAddr;             /* host-order */
 
     UINT8 SenderMac[NETWORK_ETH_ALEN];
     MemCpy(SenderMac, Arp->Sha, NETWORK_ETH_ALEN);
@@ -227,7 +225,7 @@ VOID ArpInput(NetworkBuf *Buf, NetworkDevice *Dev) {
 
     if (Op == ARP_OP_REQUEST) {
         if (TargetIpHost == MyIpH) {
-            ArpOutput(Dev, ARP_OP_REPLY, Htonl(SenderIp), SenderMac);
+            ArpOutput(Dev, ARP_OP_REPLY, SenderIp, SenderMac);
         }
     } else if (Op == ARP_OP_REPLY) {
         /* FIX: collect all matching pending entries first, then flush

@@ -1,6 +1,7 @@
 #include <Drivers/Acpi/Acpi.h>
 #include <Drivers/Power.h>
 #include <Mem/PageCache.h>
+#include <Drivers/Ec.h>
 #include <Time/Timer.h>
 #include <Lib/String.h>
 #include <Scheduler.h>
@@ -168,9 +169,15 @@ VOID PowerShutdown(VOID) {
     StdOutPrintf("\n");
     StdOutPrintf("power: shutting down...\n");
 
+    /* 1. EC shutdown hook — runs BEFORE ACPI so the EC can prepare
+     *    (drain SCI events, log thermal state, etc.). EC is the
+     *    primary path; ACPI is the fallback. */
+    EcShutdown();
+
+    /* 2. Standard teardown: hooks, PCache flush, AP stop. */
     PowerSyncAndStopOthers();
 
-    /* Try ACPI S5. If it works, we never return. */
+    /* 3. ACPI S5. If it works, we never return. */
     AcpiShutdown();
 
     StdOutPrintf("power: ACPI shutdown failed, halting\n");

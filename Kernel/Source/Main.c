@@ -1,4 +1,4 @@
-#include <MainIncs.h>
+ #include <MainIncs.h>
 
 EXTERN(UINTPTR, __stack_chk_guard);
 EXTERN(VOID, KsysChkStart(VOID));
@@ -158,7 +158,18 @@ STATIC VOID UsbPollTask(VOID) {
     for (;;) {
         TimerSleep(100); 
         UsbHubPollAll();
-        //UsbHidMousePollAll();
+    }
+    TaskExit(0);
+}
+
+STATIC VOID UsbHidPollTask(VOID) {
+    for (;;) {
+        ListHead *Pos;
+        ListForEach(Pos, &GHcdList) {
+            UsbHcd *Hcd = ListEntry(Pos, UsbHcd, Node);
+            if (Hcd->Ops && Hcd->Ops->Poll) Hcd->Ops->Poll(Hcd);
+        }
+        TimerSleep(1);
     }
     TaskExit(0);
 }
@@ -179,7 +190,12 @@ VOID InitUsb(VOID) {
     UsbHidMouseInit();
     UsbMassStorageInit();
     TaskCreate(UsbPollTask, KSTACK_SIZE, "usb-poll");
+    TaskCreate(UsbHidPollTask, KSTACK_SIZE, "usb-hid-poll");
     StdOutPrintf("done\n");
+}
+
+VOID InitEcs(VOID) {
+    It8518EcRegister();
 }
 
 VOID KMain(VOID) {
@@ -237,14 +253,16 @@ VOID KMain(VOID) {
     MouseCursorInit();
     KObjInitMouse();
     KObjInitKeyboard();
-    ConsoleSelectionInit();
     BaseconStartConsoleThread();
+    ConsoleSelectionInit();
     ChipsetInit();
+    SmbiosInit();
+    InitEcs();
+    EcInit();
     Ac97Init();
     HdaInit();
     AudioInit();
     InitUsb();
-    for (;;);
     DiskCfgInit();
     EnsureRootFallback();
     NormalizeCwd();
@@ -336,8 +354,6 @@ VOID KMain(VOID) {
     BootScreenShutdown();
     BaseconSetEnabled(TRUE);
     SessionStart();
-    
-    CmdExecute("diskmgr list");
     
     for (;;) Halt();
 }

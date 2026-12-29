@@ -1,6 +1,9 @@
+#include <Limine/LimineParse.h>
 #include <Syscall/Internal.h>
+#include <Drivers/Smbios.h>
 #include <Mem/Allocator.h>
 #include <Mem/PhysAlloc.h>
+#include <Mem/PageCache.h>
 #include <Mem/Paging.h>
 
 /* ============================================================================
@@ -369,4 +372,68 @@ UINT64 SysMprotectHandler(UINT64 Addr, UINT64 Len, UINT64 Prot) {
     }
 
     return 0;
+}
+
+UINT64 Sys2KosMemInfoHandler(UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (!IsUserPointer((VOID *)BufPtr)) return SYSCALL_ERR(EFAULT);
+    if (Size < sizeof(MemInfo)) return SYSCALL_ERR(EINVAL);
+    
+    MemInfo Info;
+    MemSet(&Info, 0, sizeof(Info));
+    
+    // Physical memory
+    Info.TotalPhysical = LimineGetTotalMemory();
+    PhysAlloc *P = PhysAllocGet();
+    if (P) {
+        Info.FreePhysical = (UINT64)PhysAllocGetFreePages(P) * PAGE_SIZE;
+        Info.UsedPhysical = Info.TotalPhysical - Info.FreePhysical;
+    }
+    
+    // Heap
+    KMemoryStats HeapStats;
+    GetKMemoryStats(&HeapStats);
+    Info.TotalHeap = HeapStats.TotalManaged;
+    Info.UsedHeap = HeapStats.UsedPayload;
+    Info.FreeHeap = HeapStats.FreePayload;
+    Info.LargestFreeBlock = HeapStats.LargestFree;
+    Info.HeapBlocks = HeapStats.NumBlocks;
+    Info.HeapUsed = HeapStats.NumUsed;
+    Info.HeapFree = HeapStats.NumFree;
+    
+    // Page cache
+    UINT32 Pages, Dirty, Max;
+    UINT64 Hits, Misses, Evicts, Writebacks;
+    PCacheGetStats(&Pages, &Dirty, &Max, &Hits, &Misses, &Evicts, &Writebacks);
+    Info.PageCachePages = Pages;
+    Info.PageCacheDirty = Dirty;
+    Info.PageCacheMax = Max;
+    Info.PageCacheHits = Hits;
+    Info.PageCacheMisses = Misses;
+    Info.PageCacheEvicts = Evicts;
+    Info.PageCacheWritebacks = Writebacks;
+    
+    if (SyscallCopyToUser((VOID *)BufPtr, &Info, sizeof(Info)) != 0)
+        return SYSCALL_ERR(EFAULT);
+    return sizeof(Info);
+}
+
+UINT64 Sys2KosSmbiosMemHandler(UINT64 BufPtr, UINT64 Size) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (!IsUserPointer((VOID *)BufPtr)) return SYSCALL_ERR(EFAULT);
+    if (Size < sizeof(SmbiosMemInfo)) return SYSCALL_ERR(EINVAL);
+    
+    SmbiosMemInfo Info;
+    MemSet(&Info, 0, sizeof(Info));
+    
+    if (!SmbiosIsAvailable()) return SYSCALL_ERR(NO_OBJECT);
+    
+    INT Rc = SmbiosGetMemInfo(&Info);
+    if (Rc != SUCCESS) return SYSCALL_ERR(Rc);
+    
+    if (SyscallCopyToUser((VOID *)BufPtr, &Info, sizeof(Info)) != 0)
+        return SYSCALL_ERR(EFAULT);
+    return sizeof(Info);
 }

@@ -3,6 +3,7 @@
 #include <Drivers/Acpi/Acpi.h>
 #include <Drivers/Acpi/Sci.h>
 #include <Drivers/Chipset.h>
+#include <Drivers/Power.h>
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Mem/Paging.h>
@@ -12,6 +13,7 @@
 #include <SpinLock.h>
 #include <Asm/Mmio.h>
 #include <Asm/Cpu.h>
+#include <Hal/Irq.h>
 #include <Asm/Io.h>
 #include <Return.h>
 #include <Idt.h>
@@ -134,6 +136,16 @@ STATIC VOID AcpiSciParseRegisters(VOID) {
             GAcpiSci.Pm1aControl = (VOLATILE VOID*)(UINTPTR)Addr;
         }
     }
+    
+    if (!GAcpiSci.Pm1aStatus && Fadt->Pm1aEvtBlk != 0) {
+        GAcpiSci.Pm1aStatus = (VOLATILE VOID*)(UINTPTR)Fadt->Pm1aEvtBlk;
+        GAcpiSci.Pm1aEnable = (VOLATILE VOID*)(UINTPTR)(Fadt->Pm1aEvtBlk + (Fadt->Pm1EvtLen / 2));
+    }
+
+    if (!GAcpiSci.Pm1aControl && Fadt->Pm1aCntBlk != 0) {
+        GAcpiSci.Pm1aControl = (VOLATILE VOID*)(UINTPTR)Fadt->Pm1aCntBlk;
+    }
+
 
     /* GPE0 block */
     UINT8 *Gpe0Blk = Fadt->XGpe0Blk;
@@ -191,21 +203,37 @@ ChipsetFallback:
 VOID AcpiSciEnable(VOID) {
     if (!GAcpiSci.Initialized) return;
     if (GAcpiSci.Enabled) return;
-    
-    // Enable SCI in PM1 Control
-    if (GAcpiSci.Pm1aControl) {
-        UINT32 Value = AcpiSciReadReg(GAcpiSci.Pm1aControl, 1);
-        Value |= ACPI_PM1_SCI_EN;
-        AcpiSciWriteReg(GAcpiSci.Pm1aControl, 1, Value);
+
+    Acpi *AcpiObj = AcpiGet();
+    if (AcpiObj && AcpiObj->Fadt && GAcpiSci.Pm1aControl) {
+        UINT32 Val = AcpiSciReadReg(GAcpiSci.Pm1aControl, 1);
+        if (!(Val & ACPI_PM1_SCI_EN) && AcpiObj->Fadt->SmiCmd && AcpiObj->Fadt->AcpiEnable) {
+            Outb((UINT16)AcpiObj->Fadt->SmiCmd, AcpiObj->Fadt->AcpiEnable);
+            for (INT I = 0; I < 1000; I++) {
+                if (AcpiSciReadReg(GAcpiSci.Pm1aControl, 1) & ACPI_PM1_SCI_EN) break;
+                IoWait();
+            }
+        }
+        Val = AcpiSciReadReg(GAcpiSci.Pm1aControl, 1);
+        AcpiSciWriteReg(GAcpiSci.Pm1aControl, 1, Val | ACPI_PM1_SCI_EN);
     }
-    
-    // Enable IOAPIC interrupt
+
+    if (GAcpiSci.Pm1aStatus) {
+        AcpiSciWriteReg(GAcpiSci.Pm1aStatus, 1, ACPI_PM1_PWRBTN | ACPI_PM1_SLPBTN);
+    }
+    if (GAcpiSci.Pm1aEnable) {
+        UINT32 En = AcpiSciReadReg(GAcpiSci.Pm1aEnable, 1);
+        En |= ACPI_PM1_PWRBTN | ACPI_PM1_SLPBTN;
+        AcpiSciWriteReg(GAcpiSci.Pm1aEnable, 1, En);
+    }
+
     IoapicUnmaskIrq(GAcpiSci.Gsi);
-    
+
     GAcpiSci.Enabled = TRUE;
-    StdOutPrintf("acpi: sci enabled (gsi=%d, vector=%d)\n", 
+    StdOutPrintf("acpi: sci enabled (gsi=%d, vector=%d)\n",
                   GAcpiSci.Gsi, GAcpiSci.Vector);
 }
+
 
 VOID AcpiSciDisable(VOID) {
     if (!GAcpiSci.Initialized || !GAcpiSci.Enabled) return;
@@ -225,20 +253,12 @@ VOID AcpiSciDisable(VOID) {
 
 UINT32 AcpiSciGetStatus(VOID) {
     UINT32 Status = 0;
-    
-    // Read PM1 status
     if (GAcpiSci.Pm1aStatus) {
-        Status |= AcpiSciReadReg(GAcpiSci.Pm1aStatus, 1);
+        Status |= AcpiSciReadReg(GAcpiSci.Pm1aStatus, 1) & 0xFFFF;
     }
     if (GAcpiSci.Pm1bStatus) {
-        Status |= AcpiSciReadReg(GAcpiSci.Pm1bStatus, 1);
+        Status |= AcpiSciReadReg(GAcpiSci.Pm1bStatus, 1) & 0xFFFF;
     }
-    
-    // Read GPE0 status
-    if (GAcpiSci.Gpe0Status) {
-        Status |= AcpiSciReadReg(GAcpiSci.Gpe0Status, 1);
-    }
-    
     return Status;
 }
 
@@ -278,7 +298,9 @@ VOID AcpiSciHandler(VOID) {
     // Process event
     if (Status & ACPI_PM1_PWRBTN) {
         StdOutPrintf("acpi: power button pressed!\n");
-        AcpiShutdown();
+        ApicEoi();
+        LocalInterruptsEnable();
+        PowerShutdown();
     }
     
     SpinLockAcquire(&GAcpiSci.Lock);
@@ -319,63 +341,72 @@ EXTERN(VOID, AcpiSciIrq());
 INT AcpiSciInit(VOID) {
     UINT32 Gsi, Flags;
     INT Result;
-    
+
     if (GAcpiSci.Initialized) {
         RETURN(SUCCESS);
     }
-    
+
     Acpi *AcpiObj = AcpiGet();
     if (!AcpiObj || !AcpiObj->Fadt) {
         StdErrPrintf("acpi: no FADT for SCI\n");
         RETURN(NO_OBJECT);
     }
-    
+
     FADT *Fadt = AcpiObj->Fadt;
-    
-    // Get GSI for SCI
-    Gsi = Fadt->SciInt;
-    if (Gsi == 0) {
+
+    UINT8 SciIrq = (UINT8)Fadt->SciInt;
+
+    StdOutPrintf("acpi/sci: FADT SciInt=%u\n", SciIrq);
+
+    if (SciIrq == 0) {
         StdErrPrintf("acpi: SCI GSI is 0\n");
         RETURN(INCORRECT_VALUE);
     }
-    
-    Result = IoapicGetOverride(Gsi, &Gsi, &Flags);
-    if (Result != SUCCESS) {
-        Flags = IOAPIC_FLAG_EDGE_TRIGGERED | IOAPIC_FLAG_ACTIVE_HIGH;
+
+    if (HalIrqResolve(SciIrq, &Gsi, &Flags) != SUCCESS) {
+        Gsi = SciIrq;
+        Flags = HAL_IRQ_FLAG_LEVEL_TRIGGERED | HAL_IRQ_FLAG_ACTIVE_LOW;
     }
-    
+
     GAcpiSci.Gsi = Gsi;
     GAcpiSci.Vector = 0x50;  // Using vector 0x50 for SCI
-    
+
+    StdOutPrintf("acpi/sci: resolved to GSI=%u, vector=0x%X\n", Gsi, GAcpiSci.Vector);
+
+    if (Gsi == 1) {
+        StdErrPrintf("acpi/sci: WARNING! SCI GSI conflicts with keyboard (GSI=1)\n");
+        StdErrPrintf("acpi/sci: This will break PS/2 keyboard!\n");
+    }
+
     // Parsing registers
     AcpiSciParseRegisters();
-    
+
     if (!GAcpiSci.Pm1aStatus) {
         StdErrPrintf("acpi: no PM1a status register\n");
         RETURN(NO_OBJECT);
     }
-    
+
     // Setting IDT
     IdtSetGate(GAcpiSci.Vector, (VOID(*)())AcpiSciIrq, KERNEL_CODE_SEL, IDT_GATE_INT, 0);
-    
-    // Setting IOAPIC
-    Result = IoapicRedirectIrq(Gsi, GAcpiSci.Vector, ApicGetId(), Flags);
+
+    // Setting IOAPIC via HAL
+    Result = HalIrqRoute(Gsi, GAcpiSci.Vector, HalIrqGetLocalApicId(), Flags);
     if (Result != SUCCESS) {
-        StdErrPrintf("acpi: IOAPIC redirect failed\n");
+        StdErrPrintf("acpi: HalIrqRoute failed (%d)\n", Result);
         RETURN(Result);
     }
-    
+
     // Initializing spinlock
     SpinLockInit(&GAcpiSci.Lock);
-    
+
+    GAcpiSci.Initialized = TRUE;
+
     // Enable SCI
     AcpiSciEnable();
-    
-    GAcpiSci.Initialized = TRUE;
-    
-    StdOutPrintf("acpi: sci initialized (gsi=%d, vector=%d)\n", 
+
+    StdOutPrintf("acpi: sci initialized (gsi=%d, vector=%d)\n",
                   Gsi, GAcpiSci.Vector);
-    
+
     RETURN(SUCCESS);
 }
 

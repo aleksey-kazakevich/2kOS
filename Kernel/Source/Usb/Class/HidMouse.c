@@ -390,7 +390,7 @@ INT32 HidExtractField(CONST UINT8 *Report, UINT32 ReportLen, CONST HidField *F) 
     UINT32 Mask = (Bits >= 32) ? 0xFFFFFFFF : ((1U << Bits) - 1);
     Val &= Mask;
 
-    /* Sign extension (подводный камень #11) */
+    /* Sign extension */
     if (F->LogicalMin < 0 && Bits < 32) {
         UINT32 SignBit = 1U << (Bits - 1);
         if (Val & SignBit) {
@@ -398,7 +398,7 @@ INT32 HidExtractField(CONST UINT8 *Report, UINT32 ReportLen, CONST HidField *F) 
         }
     }
 
-    /* Null State check (подводный камень #12) */
+    /* Null State check */
     if ((F->Flags & HID_FIELD_HAS_NULL_STATE) &&
         ((INT32)Val < F->LogicalMin || (INT32)Val > F->LogicalMax)) {
         return 0;   /* Neutral / nothing pressed */
@@ -464,7 +464,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
                            Hi->Desc.bInterfaceNumber,
                            DescBuf, sizeof(DescBuf), 1000);
     if (Rc < 0) {
-        StdErrPrintf("hid: GET_REPORT_DESCRIPTOR failed (%d)\n", Rc);
+        UsbLog("hid: GET_REPORT_DESCRIPTOR failed (%d)\n", Rc);
         RETURN(Rc);
     }
 
@@ -472,7 +472,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
     HidReportDesc ParsedDesc;
     Rc = HidParseReportDescriptor(DescBuf, (UINT32)Rc, &ParsedDesc);
     if (Rc != SUCCESS) {
-        StdErrPrintf("hid: report descriptor parse failed (%d)\n", Rc);
+        UsbLog("hid: report descriptor parse failed (%d)\n", Rc);
         RETURN(Rc);
     }
 
@@ -487,6 +487,14 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         ParsedDesc.IsAbsolute = FALSE;
     }
 
+    UINT32 Quirks = HidLookupQuirks(Dev->Descriptor.idVendor,
+                                    Dev->Descriptor.idProduct);
+    if (Quirks & HID_QUIRK_ALWAYS_RELATIVE) {
+        ParsedDesc.IsAbsolute = FALSE;
+    } else if (Quirks & HID_QUIRK_ALWAYS_ABSOLUTE) {
+        ParsedDesc.IsAbsolute = TRUE;
+    }
+
     /* Now find a free slot in GHidMice */
     HidMouse *Hid = NULLPTR;
     UINT32 SlotIdx = 0;
@@ -498,7 +506,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         }
     }
     if (!Hid) {
-        StdErrPrintf("hid: too many HID mice\n");
+        UsbLog("hid: too many HID mice\n");
         RETURN(NO_MEMORY);
     }
 
@@ -517,25 +525,26 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
                                    Hid->MaxPacket,
                                    USB_EP_INTERRUPT);
 
-    StdOutPrintf("hid: mouse dev=%u report=%u bytes, %s, buttons=%u%s\n",
+    UsbLog("hid: mouse dev=%u report=%u bytes, %s, buttons=%u%s\n",
                  Dev->DevNum, Hid->Desc.ReportSizeBytes,
                  Hid->Desc.IsAbsolute ? "absolute" : "relative",
                  Hid->Desc.ButtonCount,
                  Hid->Desc.HasReportId ? " (has report ID)" : "");
 
-    /* SET_IDLE = 0 (ignore STALL as mice often do not implement Set_Idle) */
-    Rc = UsbControlMsg(Dev, Pipe, HID_REQ_SET_IDLE,
-                       USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
-                       0, Hi->Desc.bInterfaceNumber,
-                       NULLPTR, 0, 1000);
-    if (Rc < 0 && Rc != USB_STATUS_STALL) {
-        StdWarnPrintf("hid: SET_IDLE failed (%d), continuing\n", Rc);
+    if (!(Quirks & HID_QUIRK_NO_INIT_REPORTS)) {
+        Rc = UsbControlMsg(Dev, Pipe, HID_REQ_SET_IDLE,
+                           USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE,
+                           0, Hi->Desc.bInterfaceNumber,
+                           NULLPTR, 0, 1000);
+        if (Rc < 0 && Rc != USB_STATUS_STALL) {
+            UsbLog("hid: SET_IDLE failed (%d), continuing\n", Rc);
+        }
     }
 
     Hid->IrqUrb = UsbAllocUrb(0);
     if (!Hid->IrqUrb) {
         Hid->Dev = NULLPTR;
-        StdErrPrintf("hid: failed to allocate IRQ URB\n");
+        UsbLog("hid: failed to allocate IRQ URB\n");
         RETURN(NO_MEMORY);
     }
 
@@ -561,7 +570,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         Hid->Dev = NULLPTR;
         UsbFreeUrb(Hid->IrqUrb);
         Hid->IrqUrb = NULLPTR;
-        StdErrPrintf("hid: failed to submit IRQ URB (%d)\n", Rc);
+        UsbLog("hid: failed to submit IRQ URB (%d)\n", Rc);
         RETURN(Rc);
     }
 
@@ -570,7 +579,7 @@ STATIC INT HidMouseProbe(UsbDevice *Dev, UsbInterface *Intf) {
         GHidMouseCount = SlotIdx + 1;
     }
 
-    StdOutPrintf("hid: mouse %u initialized\n", Dev->DevNum);
+    UsbLog("hid: mouse %u initialized\n", Dev->DevNum);
     RETURN(SUCCESS);
 }
 
@@ -588,7 +597,7 @@ STATIC VOID HidMouseDisconnect(UsbDevice *Dev, UsbInterface *Intf) {
     }
     Hid->Dev = NULLPTR;
     Hid->Intf = NULLPTR;
-    StdOutPrintf("hid: mouse dev=%u disconnected\n", Dev->DevNum);
+    UsbLog("hid: mouse dev=%u disconnected\n", Dev->DevNum);
     Intf->DriverPriv = NULLPTR;
 }
 

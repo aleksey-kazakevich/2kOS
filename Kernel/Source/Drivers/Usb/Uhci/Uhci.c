@@ -759,15 +759,19 @@ STATIC INT UhciHubControl(UsbHcd *Base, UINT16 Type, UINT16 Feature,
                Port, Feature, Status);
 
         if (Feature == USB_PORT_FEAT_RESET) {
-            UINT16 Clean = Status & ~(UHCI_PORTSC_CSC | (1u << 3));
+            UINT16 Clean = Status & ~(UHCI_PORTSC_CSC | (1u << 3) | (1u << 12));
             UhciOutw(H, Reg, Clean | UHCI_PORTSC_RESET);
             TimerMdelay(50);
-            
+
             UhciOutw(H, Reg, Clean & ~UHCI_PORTSC_RESET);
             TimerMdelay(10);
 
+            Status = UhciInw(H, Reg);
+            UhciOutw(H, Reg, Status | UHCI_PORTSC_CSC | (1u << 3));
+            TimerMdelay(2);
+
             Status = UhciInw(H, Reg) & ~(UHCI_PORTSC_CSC | (1u << 3));
-            UhciOutw(H, Reg, Status | UHCI_PORTSC_PE | UHCI_PORTSC_CSC | (1u << 3));
+            UhciOutw(H, Reg, Status | UHCI_PORTSC_PE);
             TimerMdelay(10);
             return SUCCESS;
         }
@@ -788,23 +792,19 @@ STATIC INT UhciHubControl(UsbHcd *Base, UINT16 Type, UINT16 Feature,
 
     case HCD_CLEAR_PORT_FEATURE: {
         UINT16 Status = UhciInw(H, Reg);
-        COMLOG("uhci: ClearFeature port=%u feat=%u", Port, Feature);
+        UINT16 Base = Status & ~(UHCI_PORTSC_CSC | (1u << 3));
 
         if (Feature == USB_PORT_FEAT_C_CONNECTION) {
-            UhciOutw(H, Reg, Status | UHCI_PORTSC_CSC);
+            UhciOutw(H, Reg, Base | UHCI_PORTSC_CSC);
             return SUCCESS;
         }
-
         if (Feature == USB_PORT_FEAT_C_ENABLE) {
-            /* Write 1 to clear — but UHCI PE is not W1C. Just no-op. */
+            UhciOutw(H, Reg, Base | (1u << 3));
             return SUCCESS;
         }
-
         if (Feature == USB_PORT_FEAT_C_RESET) {
-            /* UHCI doesn't have a separate reset-change bit */
             return SUCCESS;
         }
-
         return NOT_SUPPORTED;
     }
 
@@ -1008,11 +1008,47 @@ STATIC INT UhciAttach(PciDevice *Pci) {
     return SUCCESS;
 }
 
+STATIC VOID UhciDisableEhciControllers(VOID) {
+    for (PciDevice *Pci = PciGetFirst(); Pci; Pci = PciGetNext(Pci)) {
+        if (Pci->ClassCode == 0x0C && Pci->SubClass == 0x03 && Pci->ProgIf == 0x20) {
+            PciEnable(Pci);
+            PciEnableMemorySpace(Pci);
+
+            UINT32 LegSup = PciReadConfig(Pci, 0x68, 4);
+            if (LegSup & (1u << 16)) {
+                PciWriteConfig(Pci, 0x68, LegSup | (1u << 24), 4);
+                for (INT T = 0; T < 100; T++) {
+                    if (!(PciReadConfig(Pci, 0x68, 4) & (1u << 16))) break;
+                    TimerMdelay(1);
+                }
+            }
+
+            UINT64 MmioPhys = Pci->Bars[0] & ~0xFULL;
+            if (MmioPhys) {
+                volatile UINT8 *Base = (volatile UINT8 *)PhysToVirt(MmioPhys);
+                UINT8 CapLen = Base[0];
+                volatile UINT32 *Op = (volatile UINT32 *)(Base + CapLen);
+                Op[0] &= ~1u;       /* USBCMD: Run/Stop = 0 */
+                TimerMdelay(10);
+                Op[0] |= (1u << 1); /* USBCMD: HCRESET */
+                for (INT T = 0; T < 50; T++) {
+                    if (!(Op[0] & (1u << 1))) break;
+                    TimerMdelay(1);
+                }
+                Op[0x40 / 4] = 0;   /* CONFIGFLAG = 0 -> route to UHCI */
+            }
+        }
+    }
+}
+
+
 INT UhciInit(VOID) {
     COMLOG("uhci: UhciInit starting, scanning PCI...");
 
     INT Found = 0;
     INT PciCount = 0;
+
+    UhciDisableEhciControllers();
 
     for (PciDevice *Pci = PciGetFirst(); Pci; Pci = PciGetNext(Pci)) {
         PciCount++;

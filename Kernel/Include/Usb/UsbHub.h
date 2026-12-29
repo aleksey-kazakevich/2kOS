@@ -8,6 +8,9 @@ typedef struct {
     UINT8      NumPorts;
     UINT32     PortStatus[USB_MAXCHILDREN];
     UINT64     LastPollMs;
+    UINT64     LastDisconnectMs[USB_MAXCHILDREN];
+    BOOL       PortStable[USB_MAXCHILDREN];
+    UINT8      FailedEnumCount[USB_MAXCHILDREN];
 } UsbHub;
 
 INT  UsbHubInit(VOID);

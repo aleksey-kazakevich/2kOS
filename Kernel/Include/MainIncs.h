@@ -1,5 +1,6 @@
 #include <Drivers/Irq/Apic/Ioapic.h>
 #include <Drivers/Ps2/Ps2Keyboard.h>
+#include <Drivers/SuperIo/It8518.h>
 #include <Drivers/Irq/Apic/Apic.h>
 #include <Drivers/Usb/Xhci/Xhci.h>
 #include <Drivers/Ps2/Ps2Mouse.h>
@@ -23,6 +24,7 @@
 #include <Crypto/SelfTest.h>
 #include <Syscall/Syscall.h>
 #include <Drivers/Chipset.h>
+#include <Drivers/Smbios.h>
 #include <Gui/BootScreen.h>
 #include <Asm/Hypervisor.h>
 #include <Drivers/Power.h>
@@ -37,6 +39,7 @@
 #include <Cmd/DiskMgr.h>
 #include <Cmd/RamDisk.h>
 #include <Cmd/Unmount.h>
+#include <Drivers/Ec.h>
 #include <KObj/Mouse.h>
 #include <Fs/Iso9660.h>
 #include <Cmd/Format.h>

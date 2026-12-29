@@ -1,7 +1,11 @@
 #pragma once
 
+#include <Lib/StdArg.h>
+#include <Io/StdOut.h>
+#include <Lib/StdIo.h>
 #include <SysDevice.h>
 #include <SpinLock.h>
+#include <CmdLine.h>
 #include <Types.h>
 #include <List.h>
 
@@ -427,3 +431,19 @@ EXTERN(ListHead, GHcdList);
 
 // Classes
 INT UsbMassStorageInit(VOID);
+
+
+
+STATIC INLINE VOID UsbLog(CONST CHAR *Fmt, ...) {
+    if (!Fmt) return;
+    if (CmdLineIsFlagSet("nousblog") || CmdLineIsFlagSet("NOUSBLOG")) return;
+
+    CHAR Buffer[1024];
+    VA_LIST Args;
+    VaStart(Args, Fmt);
+    INT Result = VsnPrintf(Buffer, sizeof(Buffer), Fmt, Args);
+    VaEnd(Args);
+    if (Result <= 0) return;
+
+    StdOutPrintf("%s", Buffer);
+}

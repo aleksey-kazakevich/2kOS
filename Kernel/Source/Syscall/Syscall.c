@@ -106,7 +106,10 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_2KOS_KOBJ_WRITE, (SyscallFunction)Sys2KosKObjWriteHandler);
 
     SyscallRegister(SYS_2KOS_CLIPBOARD_SET, (SyscallFunction)Sys2KosClipboardSetHandler);
-	SyscallRegister(SYS_2KOS_CLIPBOARD_GET, (SyscallFunction)Sys2KosClipboardGetHandler);
+    SyscallRegister(SYS_2KOS_CLIPBOARD_GET, (SyscallFunction)Sys2KosClipboardGetHandler);
+
+    SyscallRegister(SYS_2KOS_MEMINFO,    (SyscallFunction)Sys2KosMemInfoHandler);
+    SyscallRegister(SYS_2KOS_SMBIOS_MEM, (SyscallFunction)Sys2KosSmbiosMemHandler);
 
     SyscallRegister(SYS_2KOS_GDL, (SyscallFunction)Sys2KosGdlHandler);
 

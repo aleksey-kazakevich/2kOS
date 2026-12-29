@@ -235,7 +235,7 @@ STATIC VOID UsbProbeDrivers(UsbDevice *Dev) {
                     if (UsbIdMatch(Id, Dev, Intf)) {
                         if (Drv->Probe(Dev, Intf) == SUCCESS) {
                             Intf->Driver = Drv;
-                            StdOutPrintf("usb: %s bound to dev %u intf %u\n",
+                            UsbLog("usb: %s bound to dev %u intf %u\n",
                                          Drv->Name, Dev->DevNum, J);
                         }
                         break;
@@ -328,7 +328,7 @@ VOID UsbDisconnectDevice(UsbDevice *Dev) {
             }
         }
     }
-    StdOutPrintf("usb: device %u disconnected\n", Dev->DevNum);
+    UsbLog("usb: device %u disconnected\n", Dev->DevNum);
     UsbFreeDev(Dev);
 }
 
@@ -474,7 +474,7 @@ INT UsbEnumerateDevice(UsbDevice *Dev) {
             Dev->ActiveConfig = Dev->Configs[0].Desc.bConfigurationValue;
             Dev->Configured = TRUE;
         } else {
-            StdWarnPrintf("usb: SET_CONFIGURATION failed (%d)\n", Rc);
+            UsbLog("usb: SET_CONFIGURATION failed (%d)\n", Rc);
         }
     }
 
@@ -482,11 +482,11 @@ INT UsbEnumerateDevice(UsbDevice *Dev) {
     if (Hcd->Ops->DeviceConfigure) {
         Rc = Hcd->Ops->DeviceConfigure(Hcd, Dev);
         if (Rc != SUCCESS)
-            StdWarnPrintf("usb: DeviceConfigure failed (%d)\n", Rc);
+            UsbLog("usb: DeviceConfigure failed (%d)\n", Rc);
     }
 
     Dev->Enumerated = TRUE;
-    StdOutPrintf("usb: %u %04x:%04x %s %s [%u cfg]\n",
+    UsbLog("usb: %u %04x:%04x %s %s [%u cfg]\n",
                  Dev->DevNum, Dev->Descriptor.idVendor,
                  Dev->Descriptor.idProduct,
                  Dev->Product[0] ? Dev->Product : "(unnamed)",

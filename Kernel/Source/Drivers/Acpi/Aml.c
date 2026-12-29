@@ -1,12 +1,14 @@
 #include <Drivers/Acpi/AcpiTables.h>
 #include <Drivers/Acpi/Aml.h>
 #include <Drivers/Pci.h>
+#include <Drivers/Ec.h>
 #include <Mem/Paging.h>
 #include <Lib/String.h>
 #include <Io/StdWarn.h>
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Lib/StdIo.h>
+#include <Return.h>
 #include <Asm/Io.h>
 #include <Types.h>
 
@@ -433,6 +435,14 @@ STATIC UINT64 OpRegionRead(AmlOpRegion *Or, UINT64 ByteOffset, UINT32 Bytes) {
             if (Bytes == 2) return Inl(PCI_CONFIG_DATA) & 0xFFFF;
             return Inl(PCI_CONFIG_DATA);
         }
+
+	case 3: {   /* EmbeddedController */
+    	    UINT8 Value = 0;
+    	    if (EcRead((UINT8)(Phys & 0xFF), &Value) == SUCCESS) {
+        	return Value;
+    	    }
+    	    return 0;
+	}
 
         case 5: {   // SystemCMOS
             UINT8 Reg = (UINT8)(Phys & 0x7F);

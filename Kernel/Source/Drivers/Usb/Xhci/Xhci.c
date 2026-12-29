@@ -142,6 +142,13 @@ STATIC VOID XhciTrbWrite(UINT32 *T, UINT64 Param, UINT32 Status, UINT32 Control)
     T[3] = Control;
 }
 
+STATIC UINT32 XhciPortNeutral(UINT32 V) {
+    /* Clear W1C change bits; never write PED=1 (that disables the port),
+     * never re-trigger PR. Preserve PP, PLS, PIC, LWS, wake enables. */
+    return V & ~(XHCI_PORT_CHANGE_BITS | XHCI_PORT_PED |
+                 XHCI_PORT_PR | XHCI_PORT_CAS);
+}
+
 /* ==========================================================================
  * DMA allocation (physically contiguous, below 4 GB)
  * ======================================================================= */
@@ -326,10 +333,94 @@ STATIC VOID XhciProcessEvents(XhciHc *H) {
     }
 }
 
-/* The completion path above needs the Info pointer after HcPriv is
- * cleared. Store it in the Done entry instead of re-reading HcPriv. */
- STATIC VOID XhciPoll(UsbHcd *Base) {
-    XhciProcessEvents((XhciHc *)Base);
+STATIC VOID XhciPollRootHub(XhciHc *H) {
+    if (!H->RootChange) return;
+    H->RootChange = FALSE;
+    
+    for (UINT32 P = 1; P <= H->MaxPorts; P++) {
+        UINT32 Off = XHCI_PORTSC(P);
+        UINT32 Ps = Xrd(H->Op, Off);
+        
+        // Clear change bits
+        if (Ps & XHCI_PORT_CSC) Xwr(H->Op, Off, XHCI_PORT_CSC);
+        if (Ps & XHCI_PORT_PEC) Xwr(H->Op, Off, XHCI_PORT_PEC);
+        if (Ps & XHCI_PORT_PRC) Xwr(H->Op, Off, XHCI_PORT_PRC);
+        
+        BOOL Connected = (Ps & XHCI_PORT_CCS) != 0;
+        
+        // Find existing device on this port
+        UsbDevice *Existing = NULLPTR;
+        ListHead *Pos;
+        ListForEach(Pos, &H->Base.Devices) {
+            UsbDevice *D = ListEntry(Pos, UsbDevice, Node);
+            if (D->RootPort == P && D->ParentHub == NULLPTR) {
+                Existing = D;
+                break;
+            }
+        }
+        
+        if (!Connected) {
+            if (Existing) {
+                UsbLog("xhci: port %u device disconnected\n", P);
+                UsbDisconnectDevice(Existing);
+            }
+            continue;
+        }
+        
+        if (Existing) continue;  // Already enumerated
+        
+        // New device - wait for stable connection
+        TimerMdelay(100);
+        Ps = Xrd(H->Op, Off);
+        if (!(Ps & XHCI_PORT_CCS)) continue;  // Bounced
+        
+        // Reset port
+        Xwr(H->Op, Off, XhciPortNeutral(Ps) | XHCI_PORT_PR);
+        UINT64 Start = TimerTicks();
+        while (Xrd(H->Op, Off) & XHCI_PORT_PR) {
+            if (TimerTicks() - Start > TimerMsToTicks(1000)) break;
+            TimerMdelay(5);
+        }
+        
+        // Clear change bits after reset
+        Ps = Xrd(H->Op, Off);
+        Xwr(H->Op, Off, XhciPortNeutral(Ps) | XHCI_PORT_CSC | XHCI_PORT_PRC);
+        TimerMdelay(20);
+        
+        Ps = Xrd(H->Op, Off);
+        if (!(Ps & XHCI_PORT_PED)) {
+            UsbLog("xhci: port %u reset failed\n", P);
+            continue;
+        }
+        
+        // Determine speed
+        UINT8 Speed = USB_SPEED_FULL;
+        UINT32 PortSpeed = (Ps & XHCI_PORT_SPEED_MASK) >> XHCI_PORT_SPEED_SHIFT;
+        if (PortSpeed == XHCI_PS_LOW) Speed = USB_SPEED_LOW;
+        else if (PortSpeed == XHCI_PS_HIGH) Speed = USB_SPEED_HIGH;
+        else if (PortSpeed >= XHCI_PS_SUPER) Speed = USB_SPEED_SUPER;
+        
+        UsbLog("xhci: port %u device connected (speed %u)\n", P, Speed);
+        
+        // Create device
+        UsbDevice *NewDev = UsbAllocDev(&H->Base, NULLPTR, (UINT8)P, Speed);
+        if (!NewDev) continue;
+        
+        UINTPTR F = SpinLockAcquireIrq(&H->Base.Lock);
+        ListAddTail(&H->Base.Devices, &NewDev->Node);
+        SpinLockReleaseIrq(&H->Base.Lock, F);
+        
+        if (UsbEnumerateDevice(NewDev) != SUCCESS) {
+            UsbLog("xhci: port %u enumeration failed\n", P);
+            UsbFreeDev(NewDev);
+        }
+    }
+}
+
+STATIC VOID XhciPoll(UsbHcd *Base) {
+    XhciHc *H = (XhciHc *)Base;
+    XhciProcessEvents(H);
+    XhciPollRootHub(H);
 }
 
 VOID XhciIrqHandler(VOID) {
@@ -803,13 +894,6 @@ STATIC INT XhciUrbDequeue(UsbHcd *Base, Urb *U) {
 /* ==========================================================================
  * Root hub control (PORTSC <-> hub class requests)
  * ======================================================================= */
-STATIC UINT32 XhciPortNeutral(UINT32 V) {
-    /* Clear W1C change bits; never write PED=1 (that disables the port),
-     * never re-trigger PR. Preserve PP, PLS, PIC, LWS, wake enables. */
-    return V & ~(XHCI_PORT_CHANGE_BITS | XHCI_PORT_PED |
-                 XHCI_PORT_PR | XHCI_PORT_CAS);
-}
-
 STATIC INT XhciHubControl(UsbHcd *Base, UINT16 Type, UINT16 Feature,
                           UINT16 Port, UINT8 *Buf, UINT16 Len) {
     XhciHc *H = (XhciHc *)Base;

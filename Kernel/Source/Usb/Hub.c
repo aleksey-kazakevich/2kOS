@@ -99,55 +99,118 @@ INT UsbHubReadDescriptor(UsbDevice *Dev, UsbHubDesc *Desc) {
 /* ==========================================================================
  * Polling
  * ======================================================================= */
+STATIC UsbDevice *HubFindChild(UsbHub *Hub, UINT8 Port) {
+    ListHead *Pos;
+    ListForEach(Pos, &Hub->Dev->Hcd->Devices) {
+        UsbDevice *D = ListEntry(Pos, UsbDevice, Node);
+        if (D->ParentHub == Hub->Dev && D->Port == Port) {
+            return D;
+        }
+    }
+    return NULLPTR;
+}
+
 STATIC VOID HubPoll(UsbHub *Hub) {
+    UINT64 NowMs = TimerTicks() / (TimerFreq() / 1000);
+    
     for (UINT8 P = 1; P <= Hub->NumPorts; P++) {
         UINT32 Status = 0;
         if (UsbHubGetStatus(Hub, P, &Status) != SUCCESS) continue;
+        
         UINT32 Changed = Status ^ Hub->PortStatus[P - 1];
-        if (!Changed) continue;
-        Hub->PortStatus[P - 1] = Status;
-
+        BOOL Connected = (Status & USB_PORT_STAT_CONNECTION) != 0;
+        UsbDevice *Existing = HubFindChild(Hub, P);
+        
+        // Clear change bits FIRST
         if (Status & USB_PORT_STAT_C_CONNECTION)
             UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_CONNECTION);
         if (Status & USB_PORT_STAT_C_RESET)
             UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_RESET);
         if (Status & USB_PORT_STAT_C_ENABLE)
             UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_ENABLE);
-
-        BOOL Connected = (Status & USB_PORT_STAT_CONNECTION) != 0;
+        
         if (!Connected) {
-            ListHead *Pos;
-            ListForEach(Pos, &Hub->Dev->Hcd->Devices) {
-                UsbDevice *D = ListEntry(Pos, UsbDevice, Node);
-                if (D->ParentHub == Hub->Dev && D->Port == P) {
-                    UsbDisconnectDevice(D);
-                    break;
-                }
+            if (Existing) {
+                UsbLog("usb: hub port %u disconnected\n", P);
+                UsbDisconnectDevice(Existing);
             }
+            Hub->LastDisconnectMs[P - 1] = NowMs;
+            Hub->PortStable[P - 1] = FALSE;
+            Hub->FailedEnumCount[P - 1] = 0;
+            Hub->PortStatus[P - 1] = Status;
             continue;
         }
-
-        /* New device: debounce, reset, detect speed, enumerate. */
+        
+        if (Hub->LastDisconnectMs[P - 1] > 0) {
+            UINT64 TimeSinceDisconnect = NowMs - Hub->LastDisconnectMs[P - 1];
+            if (TimeSinceDisconnect < 1000) {
+                continue;
+            }
+            Hub->LastDisconnectMs[P - 1] = 0;
+        }
+        
+        if (Existing && !(Changed & USB_PORT_STAT_C_CONNECTION)) {
+            Hub->PortStatus[P - 1] = Status;
+            continue;
+        }
+        
+        if (Existing) {
+            UsbLog("usb: hub port %u reconnected\n", P);
+            UsbDisconnectDevice(Existing);
+            TimerMdelay(100);
+        }
+        
+        if (Hub->FailedEnumCount[P - 1] >= 3) {
+            Hub->PortStatus[P - 1] = Status;
+            continue;
+        }
+        
         TimerMdelay(100);
-        if (UsbHubPortReset(Hub, P) != SUCCESS) {
-            StdErrPrintf("usb: hub port %u reset failed\n", P);
+        UINT32 StableStatus = 0;
+        UsbHubGetStatus(Hub, P, &StableStatus);
+        if (!(StableStatus & USB_PORT_STAT_CONNECTION)) {
+            UsbLog("usb: hub port %u connection bounced\n", P);
+            Hub->LastDisconnectMs[P - 1] = NowMs;
+            Hub->PortStatus[P - 1] = StableStatus;
             continue;
         }
+        
+        // Reset port
+        if (UsbHubPortReset(Hub, P) != SUCCESS) {
+            UsbLog("usb: hub port %u reset failed\n", P);
+            Hub->PortStatus[P - 1] = Status;
+            continue;
+        }
+        
+        // Clear change bits after reset
+        UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_CONNECTION);
+        UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_RESET);
+        UsbHubClearFeature(Hub, P, USB_PORT_FEAT_C_ENABLE);
+        
         UsbHubGetStatus(Hub, P, &Status);
+        Hub->PortStatus[P - 1] = Status;
+        
         UINT8 Speed = USB_SPEED_FULL;
-        if (Status & USB_PORT_STAT_LOW_SPEED)       Speed = USB_SPEED_LOW;
+        if (Status & USB_PORT_STAT_LOW_SPEED) Speed = USB_SPEED_LOW;
         else if (Status & USB_PORT_STAT_HIGH_SPEED) Speed = USB_SPEED_HIGH;
         else if (Status & USB_PORT_STAT_SUPER_SPEED) Speed = USB_SPEED_SUPER;
-
-        StdOutPrintf("usb: port %u connect (speed=%u)\n", P, Speed);
+        
+        UsbLog("usb: hub port %u connected (speed %u)\n", P, Speed);
+        
         UsbDevice *NewDev = UsbAllocDev(Hub->Dev->Hcd, Hub->Dev, P, Speed);
         if (!NewDev) continue;
+        
         UINTPTR F = SpinLockAcquireIrq(&Hub->Dev->Hcd->Lock);
         ListAddTail(&Hub->Dev->Hcd->Devices, &NewDev->Node);
         SpinLockReleaseIrq(&Hub->Dev->Hcd->Lock, F);
+        
         if (UsbEnumerateDevice(NewDev) != SUCCESS) {
-            StdErrPrintf("usb: port %u enumeration failed\n", P);
+            UsbLog("usb: hub port %u enumeration failed\n", P);
             UsbFreeDev(NewDev);
+            Hub->FailedEnumCount[P - 1]++;
+        } else {
+            Hub->PortStable[P - 1] = TRUE;
+            Hub->FailedEnumCount[P - 1] = 0;
         }
     }
 }
@@ -169,6 +232,12 @@ STATIC INT HubProbe(UsbDevice *Dev, UsbInterface *Intf) {
     if (!Hub) return NO_MEMORY;
     MemSet(Hub, 0, sizeof(*Hub));
     Hub->Dev = Dev;
+
+    for (UINT8 P = 0; P < USB_MAXCHILDREN; P++) {
+        Hub->LastDisconnectMs[P] = 0;
+        Hub->PortStable[P] = FALSE;
+        Hub->FailedEnumCount[P] = 0;
+    }
 
     if (!Dev->ParentHub && Dev->Hcd) {
         Hub->NumPorts = Dev->Hcd->NumPorts;
@@ -208,17 +277,33 @@ STATIC UsbDriver HubDriver = {
 INT UsbHubInit(VOID) { return UsbRegisterDriver(&HubDriver); }
 
 VOID UsbHubPollAll(VOID) {
+    STATIC UINT32 ConsecutiveChanges = 0;
+    STATIC UINT64 LastChangeTime = 0;
+    
+    UINT64 Now = TimerTicks();
+    
     ListHead *Hpos;
     ListForEach(Hpos, &GHcdList) {
         UsbHcd *Hcd = ListEntry(Hpos, UsbHcd, Node);
-        /* Catch missed events even if IRQ/MSI is not working. */
         if (Hcd->Ops && Hcd->Ops->Poll) Hcd->Ops->Poll(Hcd);
+        
+        // Poll root hub devices
         ListHead *Dpos;
         ListForEach(Dpos, &Hcd->Devices) {
             UsbDevice *D = ListEntry(Dpos, UsbDevice, Node);
-            if (D->DriverPriv &&
-                D->Descriptor.bDeviceClass == USB_CLASS_HUB)
-                HubPoll((UsbHub *)D->DriverPriv);
+            if (D->Descriptor.bDeviceClass == USB_CLASS_HUB) {
+                if (D->DriverPriv) {
+                    HubPoll((UsbHub *)D->DriverPriv);
+                } else if (D->DevNum == 0) {
+                    // Root hub - handled by HCD poll
+                }
+            }
         }
+    }
+    
+    UINT32 Tpm = TimerTicksPerMs();
+    if (Tpm == 0) Tpm = 1;
+    if ((Now - LastChangeTime) > (UINT64)2000 * Tpm) {
+        ConsecutiveChanges = 0;
     }
 }

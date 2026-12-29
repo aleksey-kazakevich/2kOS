@@ -156,6 +156,20 @@ typedef struct {
 #define HID_MOUSE_MAX  4
 
 /* ==========================================================================
+ * HID Quirks
+ * ======================================================================= */
+#define HID_QUIRK_ALWAYS_RELATIVE   (1u << 0)
+#define HID_QUIRK_ALWAYS_ABSOLUTE   (1u << 1)
+#define HID_QUIRK_NO_INIT_REPORTS   (1u << 2)
+
+typedef struct {
+    UINT16 VendorId;
+    UINT16 ProductId;   /* 0xFFFF = any product from this manufacturer */
+    UINT32 Quirks;
+} HidQuirkEntry;
+
+
+/* ==========================================================================
  * Public API
  * ======================================================================= */
 INT   UsbHidMouseInit(VOID);
@@ -164,3 +178,5 @@ VOID  UsbHidMousePollAll(VOID);
 /* Parser + extractor */
 INT   HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out);
 INT32 HidExtractField(CONST UINT8 *Report, UINT32 ReportLen, CONST HidField *F);
+
+UINT32 HidLookupQuirks(UINT16 Vid, UINT16 Pid);

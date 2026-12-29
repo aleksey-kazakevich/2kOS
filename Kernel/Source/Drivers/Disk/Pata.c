@@ -943,7 +943,7 @@ STATIC VOID PataCompleteIrqRequest(PataDrive *Drive) {
 
 VOID PataPrimaryIrqHandler(VOID) {
     if (PrimaryIrqDrive) {
-        UINT8 Status = Inb(PATA_BASE_PRIMARY + PATA_STATUS);
+        UINT8 Status = Inb(PrimaryIrqDrive->BasePort + PATA_STATUS);
         (VOID)Status;
 
         PrimaryIrqDrive->IrqPending = 1;
@@ -956,7 +956,7 @@ VOID PataPrimaryIrqHandler(VOID) {
 
 VOID PataSecondaryIrqHandler(VOID) {
     if (SecondaryIrqDrive) {
-        UINT8 Status = Inb(PATA_BASE_SECONDARY + PATA_STATUS);
+        UINT8 Status = Inb(SecondaryIrqDrive->BasePort + PATA_STATUS);
         (VOID)Status;
 
         SecondaryIrqDrive->IrqPending = 1;
@@ -1203,15 +1203,21 @@ INT PataIdentify(PataDrive *Drive, UINT16 IdentBuffer[256]) {
     Drive->IrqPending = 0;
     Drive->IrqCount = 0;
     Drive->Model[0] = '\0';
+    
+    UINT8 PreStatus = Inb(Drive->BasePort + PATA_STATUS);
+    if (PreStatus == 0xFF) {
+        RETURN(DEVICE_ERROR);
+    }
 
     /* Step 1: Try IDENTIFY (ATA) */
     SelectDeviceAndDelay(Drive->BasePort, Drive->CtrlPort, Drive->Drive, 0, 0);
+    WaitBsyClear(Drive->BasePort, Drive->CtrlPort, 200);
 
     Outb(Drive->BasePort + PATA_COMMAND, PATA_CMD_IDENTIFY);
     IoDelay(Drive->CtrlPort);
 
     UINT8 Status = Inb(Drive->BasePort + PATA_STATUS);
-    if (Status == 0)
+    if (Status == 0 || Status == 0xFF)
         RETURN(DEVICE_ERROR);   /* There is no device */
 
     /* Step 2: Check the ATAPI signature */
@@ -1429,36 +1435,62 @@ INT PataInit(PataDrive *Drive, PataChannel Channel, UINT8 DriveNum) {
 
     MemSet(Drive, 0, sizeof(PataDrive));
 
-    if (Channel == PATA_CHANNEL_PRIMARY) {
-        Drive->BasePort = PATA_BASE_PRIMARY;
-        Drive->CtrlPort = PATA_CTRL_PRIMARY;
-        PrimaryIrqDrive = Drive;
-    } else {
-        Drive->BasePort = PATA_BASE_SECONDARY;
-        Drive->CtrlPort = PATA_CTRL_SECONDARY;
-        SecondaryIrqDrive = Drive;
-    }
-
-    PataEnableInterrupts(Drive->CtrlPort);
     Drive->Drive = DriveNum & 1;
     Drive->Channel = Channel;
     Drive->BusMasterBase = 0;
     Drive->DmaInProgress = FALSE;
     SpinLockInit(&Drive->DriveLock);
 
-    Drive->Irq = (Channel == PATA_CHANNEL_PRIMARY) ? 14 : 15;
-
     PciDevice *PciPata = PciFindClass(0x01, 0x01);
+    BOOL NativePrimary = FALSE;
+    BOOL NativeSecondary = FALSE;
+
     if (PciPata) {
         Drive->PciDev = PciPata;
+        PciEnableIoSpace(PciPata);
         PciEnableBusmaster(PciPata);
+        NativePrimary   = (PciPata->ProgIf & 0x01) != 0;
+        NativeSecondary = (PciPata->ProgIf & 0x04) != 0;
         PataDetectDMA(Drive, PciPata);
+    }
+
+    BOOL IsNative = FALSE;
+    if (Channel == PATA_CHANNEL_PRIMARY) {
+        if (NativePrimary && PciPata && PciPata->Bars[0] > 1 && PciPata->Bars[1] > 1) {
+            Drive->BasePort = (UINT16)(PciPata->Bars[0] & ~0x3U);
+            Drive->CtrlPort = (UINT16)((PciPata->Bars[1] & ~0x3U) + 2);
+            IsNative = TRUE;
+        } else {
+            Drive->BasePort = PATA_BASE_PRIMARY;
+            Drive->CtrlPort = PATA_CTRL_PRIMARY;
+        }
+        PrimaryIrqDrive = Drive;
+    } else {
+        if (NativeSecondary && PciPata && PciPata->Bars[2] > 1 && PciPata->Bars[3] > 1) {
+            Drive->BasePort = (UINT16)(PciPata->Bars[2] & ~0x3U);
+            Drive->CtrlPort = (UINT16)((PciPata->Bars[3] & ~0x3U) + 2);
+            IsNative = TRUE;
+        } else {
+            Drive->BasePort = PATA_BASE_SECONDARY;
+            Drive->CtrlPort = PATA_CTRL_SECONDARY;
+        }
+        SecondaryIrqDrive = Drive;
+    }
+
+    PataEnableInterrupts(Drive->CtrlPort);
+
+    if (IsNative && PciPata && PciPata->InterruptLine != 0 && PciPata->InterruptLine != 0xFF) {
+        Drive->Irq = PciPata->InterruptLine;
+    } else {
+        Drive->Irq = (Channel == PATA_CHANNEL_PRIMARY) ? 14 : 15;
     }
 
     UINT32 Gsi, Flags;
     if (HalIrqResolve(Drive->Irq, &Gsi, &Flags) != 0) {
         Gsi = Drive->Irq;
-        Flags = HAL_IRQ_FLAG_EDGE_TRIGGERED | HAL_IRQ_FLAG_ACTIVE_HIGH;
+        Flags = IsNative
+              ? (HAL_IRQ_FLAG_LEVEL_TRIGGERED | HAL_IRQ_FLAG_ACTIVE_LOW)
+              : (HAL_IRQ_FLAG_EDGE_TRIGGERED | HAL_IRQ_FLAG_ACTIVE_HIGH);
     }
 
     UINT8 Vector = 32 + Drive->Irq;

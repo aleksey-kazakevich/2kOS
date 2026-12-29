@@ -338,7 +338,7 @@ STATIC INT BotInitLun(BotDev *B, UINT8 Lun) {
     ScsiInquiryData Inq;
     INT Rc = BotInquiry(B, Lun, &Inq);
     if (Rc != SUCCESS) {
-        StdWarnPrintf("usb-ms: LUN %u: INQUIRY failed\n", Lun);
+        UsbLog("usb-ms: LUN %u: INQUIRY failed\n", Lun);
         return Rc;
     }
 
@@ -353,7 +353,7 @@ STATIC INT BotInitLun(BotDev *B, UINT8 Lun) {
 
     /* Spin-up: TEST_UNIT_READY loop with REQUEST_SENSE handling */
     BOOL Ready = FALSE;
-    for (INT Attempt = 0; Attempt < 10; Attempt++) {
+    for (INT Attempt = 0; Attempt < 3; Attempt++) {
         Rc = BotTestUnitReady(B, Lun);
         if (Rc == SUCCESS) { Ready = TRUE; break; }
         UINT8 Key = 0, Asc = 0, Ascq = 0;
@@ -366,13 +366,13 @@ STATIC INT BotInitLun(BotDev *B, UINT8 Lun) {
         }
         if (Key == SENSE_UNIT_ATTENTION) {
             /* Unit attention — retry, device reset state */
-            TimerMdelay(100);
+            TimerMdelay(50);
             continue;
         }
-        TimerMdelay(200);
+        TimerMdelay(100);
     }
     if (!Ready) {
-        StdWarnPrintf("usb-ms: LUN %u: not ready after retries\n", Lun);
+        UsbLog("usb-ms: LUN %u: not ready after retries\n", Lun);
         return IO_ERROR;
     }
     L->MediaPresent = TRUE;
@@ -381,12 +381,12 @@ STATIC INT BotInitLun(BotDev *B, UINT8 Lun) {
     UINT32 LastLba = 0, BlkSize = 0;
     Rc = BotReadCapacity10(B, Lun, &LastLba, &BlkSize);
     if (Rc != SUCCESS) {
-        StdWarnPrintf("usb-ms: LUN %u: READ_CAPACITY failed\n", Lun);
+        UsbLog("usb-ms: LUN %u: READ_CAPACITY failed\n", Lun);
         return Rc;
     }
     if (LastLba == 0xFFFFFFFF) {
         /* > 2 TB — would need READ_CAPACITY_16; not supported yet. */
-        StdWarnPrintf("usb-ms: LUN %u: disk > 2 TB, not supported\n", Lun);
+        UsbLog("usb-ms: LUN %u: disk > 2 TB, not supported\n", Lun);
         return NOT_SUPPORTED;
     }
 
@@ -394,7 +394,7 @@ STATIC INT BotInitLun(BotDev *B, UINT8 Lun) {
     L->TotalBlocks = (UINT64)LastLba + 1;
     L->Valid       = TRUE;
 
-    StdOutPrintf("usb-ms: LUN %u: '%s' '%s' '%s' — %llu blocks x %u bytes (%llu MB)\n",
+    UsbLog("usb-ms: LUN %u: '%s' '%s' '%s' - %llu blocks x %u bytes (%llu MB)\n",
                  Lun, V, P, R,
                  L->TotalBlocks, L->BlockSize,
                  (L->TotalBlocks * L->BlockSize) / (1024 * 1024));
@@ -564,14 +564,14 @@ STATIC INT BotRegisterLunDisk(BotDev *B, UINT8 Lun) {
 
     INT Rc = DiskMgrRegisterDisk(D);
     if (Rc != SUCCESS) {
-        StdErrPrintf("usb-ms: DiskMgrRegisterDisk(%s) failed (%d)\n", D->Name, Rc);
+        UsbLog("usb-ms: DiskMgrRegisterDisk(%s) failed (%d)\n", D->Name, Rc);
         L->DiskObj = NULLPTR;
         MemoryFree(D);
         MemoryFree(Blob);
         return Rc;
     }
 
-    StdOutPrintf("usb-ms: registered %s (LUN %u, %llu MB)\n",
+    UsbLog("usb-ms: registered %s (LUN %u, %llu MB)\n",
                  D->Name, Lun, D->TotalSize / (1024 * 1024));
     return SUCCESS;
 }
@@ -619,6 +619,16 @@ STATIC CONST UsbDeviceId BotIdTable[] = {
 
 
 STATIC INT BotProbe(UsbDevice *Dev, UsbInterface *Intf) {
+    if (Intf->DriverPriv != NULLPTR) {
+        UsbLog("usb-ms: interface already has driver priv, skipping probe\n");
+        return ALREADY_EXISTS;
+    }
+    if (Intf->Driver != NULLPTR) {
+        UsbLog("usb-ms: interface already bound to '%s', skipping\n",
+                      Intf->Driver->Name ? Intf->Driver->Name : "?");
+        return ALREADY_EXISTS;
+    }
+
     UsbHostIface *Hi = &Intf->Altsetting[Intf->CurAltsetting];
 
     /* Verify class/subclass/protocol */
@@ -645,7 +655,7 @@ STATIC INT BotProbe(UsbDevice *Dev, UsbInterface *Intf) {
         }
     }
     if (EpIn == 0 || EpOut == 0) {
-        StdErrPrintf("usb-ms: missing bulk endpoints\n");
+        UsbLog("usb-ms: missing bulk endpoints\n");
         return DEVICE_INVALID;
     }
 
@@ -670,7 +680,7 @@ STATIC INT BotProbe(UsbDevice *Dev, UsbInterface *Intf) {
     /* GET_MAX_LUN */
     BotGetMaxLun(B, &B->MaxLun);
     if (B->MaxLun >= BOT_MAX_LUNS) B->MaxLun = BOT_MAX_LUNS - 1;
-    StdOutPrintf("usb-ms: device has %u LUN(s)\n", B->MaxLun + 1);
+    UsbLog("usb-ms: device has %u LUN(s)\n", B->MaxLun + 1);
 
     /* Init each LUN */
     INT LunsOk = 0;
@@ -712,7 +722,7 @@ STATIC INT BotProbe(UsbDevice *Dev, UsbInterface *Intf) {
     B->Driver = KDriverGenerateStruct("USB-MS", 1, TRUE, B, NULLPTR);
     if (B->Driver) KDriverRegister(B->Driver);
 
-    StdOutPrintf("usb-ms: device %u bound (%u LUNs, %u disks)\n",
+    UsbLog("usb-ms: device %u bound (%u LUNs, %u disks)\n",
                  Dev->DevNum, B->MaxLun + 1, LunsOk);
     return SUCCESS;
 }
@@ -754,10 +764,21 @@ STATIC VOID BotDisconnect(UsbDevice *Dev, UsbInterface *Intf) {
         B->SysDev = NULLPTR;
     }
 
-    StdOutPrintf("usb-ms: device %u disconnected\n", Dev->DevNum);
     Intf->DriverPriv = NULLPTR;
-    /* Note: we don't free BotDev itself because it lives in GBot[] pool.
-     * Mark it as disconnected so stale callbacks fail fast. */
+    Intf->Driver = NULLPTR;
+
+    for (UINT32 I = 0; I < GBotCount; I++) {
+        if (&GBot[I] == B) {
+            for (UINT32 J = I; J + 1 < GBotCount; J++) {
+                GBot[J] = GBot[J + 1];
+            }
+            MemSet(&GBot[GBotCount - 1], 0, sizeof(BotDev));
+            GBotCount--;
+            break;
+        }
+    }
+
+    UsbLog("usb-ms: device %u disconnected\n", Dev->DevNum);
 }
 
 /* ==========================================================================

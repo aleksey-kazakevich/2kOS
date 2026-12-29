@@ -161,10 +161,13 @@ STATIC INT DnsParseResponse(CONST UINT8 *Buf, UINT32 Len, UINT32 *OutIp) {
 
         if (Pos + RdLength > Len) return INCORRECT_VALUE;
 
-        if (Type == 1 && RdLength == 4) {
-            MemCpy(OutIp, Buf + Pos, 4);
-            return SUCCESS;
-        }
+		if (Type == 1 && RdLength == 4) {
+    		UINT32 NetIp;
+    		MemCpy(&NetIp, Buf + Pos, 4);
+    		*OutIp = Ntohl(NetIp);
+    		return SUCCESS;
+		}
+
         Pos += RdLength;
     }
 

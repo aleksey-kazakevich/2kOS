@@ -10,7 +10,6 @@
 #include <SysDevice.h>
 #include <Lib/StdIo.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 
@@ -641,8 +640,7 @@ INT AcpiInit(UINT64 RsdpAddr) {
     /* 7. AML namespace. */
     AmlInit(GAcpi.Dsdt, GAcpi.Ssdts, GAcpi.SsdtCount);
 
-    /* 8. Driver + SysDevice. */
-    KDriverRegister(KDriverGenerateStruct("ACPI", 0, TRUE, &GAcpi, NULLPTR));
+    /* 8. SysDevice. */
     AcpiRegisterSysDevices();
 
     StdOutPrintf("acpi: %u table(s) in registry\n", GAcpi.Registry.Count);
@@ -740,47 +738,53 @@ STATIC VOID AcpiDisableWakeEvents(VOID) {
     FADT *Fadt = GAcpi.Fadt;
     if (!Fadt) return;
 
-    if (Fadt->Pm1aEvtBlk) Outw(Fadt->Pm1aEvtBlk + 2, 0x0000);
-    if (Fadt->Pm1bEvtBlk) Outw(Fadt->Pm1bEvtBlk + 2, 0x0000);
-
-    if (Fadt->Pm1aEvtBlk) Outw(Fadt->Pm1aEvtBlk, 0xFFFF);
-    if (Fadt->Pm1bEvtBlk) Outw(Fadt->Pm1bEvtBlk, 0xFFFF);
+    if (Fadt->Pm1aEvtBlk) {
+        Outw(Fadt->Pm1aEvtBlk + 2, 0x0000);
+        Outw(Fadt->Pm1aEvtBlk, 0xFFFF);
+    }
+    if (Fadt->Pm1bEvtBlk) {
+        Outw(Fadt->Pm1bEvtBlk + 2, 0x0000);
+        Outw(Fadt->Pm1bEvtBlk, 0xFFFF);
+    }
 
     if (Fadt->Gpe0Blk && Fadt->Gpe0BlkLen) {
         UINT8 Len = Fadt->Gpe0BlkLen;
         UINT16 Gpe0Sts = Fadt->Gpe0Blk;
         UINT16 Gpe0En  = Fadt->Gpe0Blk + Len / 2;
         for (UINT16 Off = 0; Off + 2 <= Len / 2; Off += 2)
-            Outw(Gpe0Sts + Off, 0xFFFF);
+            Outw(Gpe0En + Off, 0x0000);
         for (UINT16 Off = 0; Off + 2 <= Len / 2; Off += 2)
-            Outw(Gpe0En + Off, 0xFFFF);
+            Outw(Gpe0Sts + Off, 0xFFFF);
     }
     if (Fadt->Gpe1Blk && Fadt->Gpe1BlkLen) {
         UINT8 Len = Fadt->Gpe1BlkLen;
         UINT16 Gpe1Sts = Fadt->Gpe1Blk;
         UINT16 Gpe1En  = Fadt->Gpe1Blk + Len / 2;
         for (UINT16 Off = 0; Off + 2 <= Len / 2; Off += 2)
-            Outw(Gpe1Sts + Off, 0xFFFF);
+            Outw(Gpe1En + Off, 0x0000);
         for (UINT16 Off = 0; Off + 2 <= Len / 2; Off += 2)
-            Outw(Gpe1En + Off, 0xFFFF);
+            Outw(Gpe1Sts + Off, 0xFFFF);
     }
 }
 
+
 STATIC VOID AcpiWritePm1Control(UINT8 SlpTyp) {
     FADT *Fadt = GAcpi.Fadt;
-    UINT16 SleepValue = AcpiPm1ControlValue(SlpTyp);
+    UINT16 Mask = (UINT16)((0x07U << 10) | (1U << 13));
+    UINT16 Bits = AcpiPm1ControlValue(SlpTyp);
 
-    /* 1. Try FADT-provided PM1a_CNT block. */
     if (Fadt) {
         UINT64 Pm1aAddr = AcpiReadGas(Fadt->XPm1aCntBlk, NULLPTR);
         UINT8 Pm1aSpace = AcpiGetGasSpaceId(Fadt->XPm1aCntBlk);
         UINT8 Pm1aWidth = AcpiGetGasWidth(Fadt->XPm1aCntBlk);
 
         if (Pm1aAddr && (Pm1aSpace == 0 || Pm1aSpace == 1)) {
-            AcpiWriteGasRaw(Pm1aAddr, Pm1aSpace,
-                            Pm1aWidth ? Pm1aWidth : 16, SleepValue);
+            UINT8 W = Pm1aWidth ? Pm1aWidth : 16;
+            UINT16 Cur = (UINT16)AcpiReadGasRaw(Pm1aAddr, Pm1aSpace, W);
+            AcpiWriteGasRaw(Pm1aAddr, Pm1aSpace, W, (Cur & ~Mask) | Bits);
         } else if (Fadt->Pm1aCntBlk) {
-            Outw(Fadt->Pm1aCntBlk, SleepValue);
+            UINT16 Cur = Inw(Fadt->Pm1aCntBlk);
+            Outw(Fadt->Pm1aCntBlk, (Cur & ~Mask) | Bits);
         }
 
         UINT64 Pm1bAddr = AcpiReadGas(Fadt->XPm1bCntBlk, NULLPTR);
@@ -788,25 +792,22 @@ STATIC VOID AcpiWritePm1Control(UINT8 SlpTyp) {
         UINT8 Pm1bWidth = AcpiGetGasWidth(Fadt->XPm1bCntBlk);
 
         if (Pm1bAddr && (Pm1bSpace == 0 || Pm1bSpace == 1)) {
-            AcpiWriteGasRaw(Pm1bAddr, Pm1bSpace,
-                            Pm1bWidth ? Pm1bWidth : 16, SleepValue);
+            UINT8 W = Pm1bWidth ? Pm1bWidth : 16;
+            UINT16 Cur = (UINT16)AcpiReadGasRaw(Pm1bAddr, Pm1bSpace, W);
+            AcpiWriteGasRaw(Pm1bAddr, Pm1bSpace, W, (Cur & ~Mask) | Bits);
         } else if (Fadt->Pm1bCntBlk) {
-            Outw(Fadt->Pm1bCntBlk, SleepValue);
+            UINT16 Cur = Inw(Fadt->Pm1bCntBlk);
+            Outw(Fadt->Pm1bCntBlk, (Cur & ~Mask) | Bits);
         }
 
-        /* If FADT had valid addresses, we're done. */
         if ((Pm1aAddr || Fadt->Pm1aCntBlk) ||
             (Pm1bAddr || Fadt->Pm1bCntBlk)) {
             return;
         }
     }
 
-    /* 2. Fallback: Chipset HAL (e.g. PIIX3 PM). */
     if (ChipsetPmIsReady()) {
-        StdOutPrintf("acpi: FADT PM1a_CNT not available, "
-                     "using chipset PM (base=0x%X)\n",
-                     ChipsetPmGetBase());
-        ChipsetPmWrite(0x04 /* PIIX3_PM1A_CNT */, SleepValue, 2);
+        ChipsetPmWrite(0x04, Bits, 2);
     }
 }
 

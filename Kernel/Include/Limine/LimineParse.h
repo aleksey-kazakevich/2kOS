@@ -15,6 +15,7 @@ extern struct limine_executable_cmdline_request cmdline_req;
 extern struct limine_module_request module_req;
 extern struct limine_mp_request mp_req;
 extern struct limine_paging_mode_request paging_req;
+extern struct limine_smbios_request smbios_req;
 
 // Framebuffer
 BOOL LimineFramebufferAvailable(VOID);
@@ -61,3 +62,8 @@ UINT32 LimineMpBspLapicId(VOID);
 // or 0xFFFFFFFFFFFFFFFF if the request was not answered.
 UINT64 LimineGetPagingMode(VOID);
 BOOL   LiminePagingModeAvailable(VOID);
+
+// SMBIOS
+BOOL LimineSmbiosAvailable(VOID);
+VOID *LimineGetSmbios32(VOID);   /* 32-bit entry point, or NULL */
+VOID *LimineGetSmbios64(VOID);   /* 64-bit entry point, or NULL */

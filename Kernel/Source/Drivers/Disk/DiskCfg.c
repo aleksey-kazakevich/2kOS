@@ -277,7 +277,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     CHAR Buf[512];
     INT Len = DiskCfgSerialize(&Cfg, Buf, sizeof(Buf));
     if (Len <= 0) {
-        StdErrPrintf("diskcg: serialize failed (%d)\n", Len);
+        StdErrPrintf("diskcfg: serialize failed (%d)\n", Len);
         RETURN(INCORRECT_VALUE);
     }
 
@@ -294,7 +294,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     VfsInode *Root = NULLPTR;
     INT Rc = VfsMount(FsName, D, StartLba, SectorCount, &Root);
     if (Rc != SUCCESS) {
-        StdErrPrintf("diskcg: VfsMount(%s) failed (%d)\n", FsName, Rc);
+        StdErrPrintf("diskcfg: VfsMount(%s) failed (%d)\n", FsName, Rc);
         if (SavedCwd) VfsInodeUnref(SavedCwd);
         RETURN(Rc);
     }
@@ -303,7 +303,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     Rc = VfsOpen(Root, DISKCFG_FILE_NAME,
                  VFS_O_WRITE | VFS_O_CREAT | VFS_O_TRUNC, &F);
     if (Rc != SUCCESS) {
-        StdErrPrintf("diskcg: VfsOpen failed (%d)\n", Rc);
+        StdErrPrintf("diskcfg: VfsOpen failed (%d)\n", Rc);
         VfsUnmount(Root);
         if (SavedCwd) {
             VfsInode *Cur = VfsCurrentDir;
@@ -329,7 +329,7 @@ INT DiskCfgWriteVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     }
 
     if (Rc != SUCCESS || Wr != (UINT32)Len) {
-        StdErrPrintf("diskcg: VfsWrite failed (rc=%d wr=%u/%d)\n",
+        StdErrPrintf("diskcfg: VfsWrite failed (rc=%d wr=%u/%d)\n",
                      Rc, Wr, Len);
         RETURN(INCORRECT_VALUE);
     }

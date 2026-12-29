@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Drivers/Smbios.h>
 #include <Mem/PhysAlloc.h>
 #include <Linux/Fcntl.h>
 #include <Mem/Paging.h>
@@ -203,6 +204,8 @@ typedef struct {
 #define SYS_2KOS_GETTICKS      1120
 #define SYS_2KOS_SMPCOUNT      1123
 #define SYS_2KOS_SMPINFO       1124
+#define SYS_2KOS_MEMINFO       1125
+#define SYS_2KOS_SMBIOS_MEM    1126
 #define SYS_2KOS_GETPWUID      1130
 #define SYS_2KOS_GETPWNAM      1131
 #define SYS_2KOS_CHECKPASS     1132
@@ -244,6 +247,29 @@ typedef struct {
 #define GDL_CMD_LAYER_FILL_RECT   30   /* A1=layer, A2=(y<<16)|x, A3=(h<<16)|w, A4=argb */
 #define GDL_CMD_LAYER_DRAW_STRING 31   /* A1=layer, A2=(y<<16)|x, A3=fg, A4=bg, A5=str */
 #define GDL_CMD_LAYER_DRAW_LINE   32   /* A1=layer, A2=(y0<<16)|x0, A3=(y1<<16)|x1, A4=argb */
+
+/* ============================================================================
+* Memory info structures
+* ========================================================================== */
+typedef struct {
+    UINT64 TotalPhysical;
+    UINT64 UsedPhysical;
+    UINT64 FreePhysical;
+    UINT64 TotalHeap;
+    UINT64 UsedHeap;
+    UINT64 FreeHeap;
+    UINT64 LargestFreeBlock;
+    UINT32 HeapBlocks;
+    UINT32 HeapUsed;
+    UINT32 HeapFree;
+    UINT32 PageCachePages;
+    UINT32 PageCacheDirty;
+    UINT32 PageCacheMax;
+    UINT64 PageCacheHits;
+    UINT64 PageCacheMisses;
+    UINT64 PageCacheEvicts;
+    UINT64 PageCacheWritebacks;
+} MemInfo;
 
 /* ============================================================================
  * struct linux_dirent64 — Linux layout.
@@ -544,3 +570,6 @@ UINT64 SysRtSigReturnHandler   (VOID);
 
 UINT64 Sys2KosClipboardSetHandler(UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size);
+
+UINT64 Sys2KosMemInfoHandler(UINT64 BufPtr, UINT64 Size);
+UINT64 Sys2KosSmbiosMemHandler(UINT64 BufPtr, UINT64 Size);

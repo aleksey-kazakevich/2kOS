@@ -66,6 +66,13 @@ struct limine_mp_request mp_req = {
 };
 
 __attribute__((section(".limine_reqs"), used))
+struct limine_smbios_request smbios_req = {
+    .id = LIMINE_SMBIOS_REQUEST_ID,
+    .revision = 0,
+    .response = NULLPTR
+};
+
+__attribute__((section(".limine_reqs"), used))
 struct limine_paging_mode_request paging_req = {
     .id       = LIMINE_PAGING_MODE_REQUEST_ID,
     .revision = 0,
@@ -74,3 +81,19 @@ struct limine_paging_mode_request paging_req = {
     .max_mode = LIMINE_PAGING_MODE_X86_64_5LVL,   // upper bound
     .min_mode = LIMINE_PAGING_MODE_X86_64_4LVL,   // lower bound
 };
+
+BOOL LimineSmbiosAvailable(VOID) {
+    return smbios_req.response != NULLPTR &&
+           (smbios_req.response->entry_32 != NULLPTR ||
+            smbios_req.response->entry_64 != NULLPTR);
+}
+
+VOID *LimineGetSmbios32(VOID) {
+    if (!smbios_req.response) return NULLPTR;
+    return smbios_req.response->entry_32;
+}
+
+VOID *LimineGetSmbios64(VOID) {
+    if (!smbios_req.response) return NULLPTR;
+    return smbios_req.response->entry_64;
+}

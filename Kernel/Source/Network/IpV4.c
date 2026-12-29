@@ -237,24 +237,19 @@ INT IpV4Output(NetworkBuf *Buf, UINT32 DestAddr, UINT32 SrcAddr, UINT8 Protocol)
     IpH->FragOff  = 0;
     IpH->Ttl      = 64;
     IpH->Protocol = Protocol;
-    IpH->SrcAddr  = SrcAddr;
-    IpH->DstAddr  = DestAddr;
+    IpH->SrcAddr  = Htonl(SrcAddr);
+    IpH->DstAddr  = Htonl(DestAddr);
 
     if (IpH->SrcAddr == 0) {
         if (IpV4AddrIsBroadcast(DestAddr)) {
             IpH->SrcAddr = 0;
         } else {
-            if (RouteCopy.Src != 0) {
-                /* RouteCopy.Src is host-order — store network-order */
-                IpH->SrcAddr = Htonl(RouteCopy.Src);
-            } else if (RouteDev) {
-                /* Dev->IpAddr[] holds network-order bytes already */
-                IpH->SrcAddr = *(UINT32*)RouteDev->IpAddr;
-            }
-            if (IpH->SrcAddr == 0) {
+            UINT32 ChosenSrc = (RouteCopy.Src != 0) ? RouteCopy.Src : *(UINT32*)RouteDev->IpAddr;
+            if (ChosenSrc == 0) {
                 NetworkFreeBuf(Buf);
                 return NO_OBJECT;
             }
+            IpH->SrcAddr = Htonl(ChosenSrc);
         }
     }
 
@@ -263,12 +258,8 @@ INT IpV4Output(NetworkBuf *Buf, UINT32 DestAddr, UINT32 SrcAddr, UINT8 Protocol)
     IpH->Checksum = Htons(Csum);
 
     /* Next-hop MAC. Loopback and broadcast do not need ARP. */
-    UINT32 NextHop;
-    if (RouteCopy.Gateway != 0) {
-        NextHop = Htonl(RouteCopy.Gateway);
-    } else {
-        NextHop = DestAddr;   /* already network-order */
-    }
+    UINT32 NextHop = (RouteCopy.Gateway != 0) ? RouteCopy.Gateway : DestAddr;
+
     UINT8  DstMac[NETWORK_ETH_ALEN];
 
     if (IpV4AddrIsBroadcast(DestAddr)) {
@@ -371,18 +362,19 @@ VOID IpV4Input(NetworkBuf *Buf, NetworkDevice *Dev) {
     Buf->IpSrc = Src;
     Buf->IpDst = Dst;
 
+    UINT32 SrcHost = Ntohl(Src);
     UINT32 DstHost = Ntohl(Dst);
     UINT32 MyIpH   = *(UINT32*)Dev->IpAddr;
     if (DstHost != MyIpH &&
-        Dst != IPV4_BROADCAST &&
-        Dst != IPV4_LOOPBACK) {
+        DstHost != IPV4_BROADCAST &&
+        !IpV4AddrIsLoopback(DstHost)) {
         Dev->Stats.RxDropped++;
         NetworkFreeBuf(Buf);
         return;
     }
 
     if (GIpV4Protocols[Proto]) {
-        GIpV4Protocols[Proto](Buf, Dev, Src, Dst);
+        GIpV4Protocols[Proto](Buf, Dev, SrcHost, DstHost);
         return;
     }
 
