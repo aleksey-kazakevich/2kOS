@@ -105,13 +105,6 @@ INT ComInit(UINT16 Port, UINT32 BaudRate) {
     Dev->TransmitReady = TRUE;
     Dev->ReceiveReady = FALSE;
     
-    if (!Dev->Driver) {
-        CHAR Name[32];
-        SnPrintf(Name, sizeof(Name), "COM%u", (Port - COM1_PORT) + 1);
-        Dev->Driver = KDriverGenerateStruct(Name, DCL1, TRUE, Dev, NULLPTR);
-        KDriverRegister(Dev->Driver);
-    }
-    
     if (Port == COM1_PORT && !GDefaultCom) {
         GDefaultCom = Dev;
     }
@@ -295,13 +288,7 @@ STATIC VOID ComRegisterOne(ComDevice *Dev, UINT8 Index) {
     SysDeviceSetPropU32(Sd, "irq", Irq);
     SysDeviceSetPropU32(Sd, "baud", Dev->BaudRate);
 
-    // Linking to KDriver
-
-    if (Dev->Driver) {
-        SysDeviceBindDriver(Sd, Dev->Driver);
-    } else {
-        SysDeviceSetState(Sd, SYSDEV_STATE_ENABLED);
-    }
+    SysDeviceSetState(Sd, SYSDEV_STATE_ENABLED);
 }
 
 UINT32 ComRegisterSysDevices(VOID) {

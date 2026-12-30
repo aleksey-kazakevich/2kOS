@@ -14,6 +14,7 @@
 #include <Basecon.h>
 #include <PerCpu.h>
 #include <Return.h>
+#include <Signal.h>
 #include <Fatal.h>
 #include <Tss.h>
 
@@ -24,6 +25,11 @@ _Static_assert(OffsetOf(PerCpu, SyscallUserRsp)  == 0x38,
 _Static_assert(OffsetOf(PerCpu, SyscallFrame) == 0x50,
     "SyscallHandler.asm: PERCPU_SYSCALL_FRAME must be 0x50");
 _Static_assert(OffsetOf(TaskFrame, Rax) == 0, "TaskFrame layout mismatch with SyscallHandler.asm");
+
+_Static_assert(sizeof(TaskFrame) == 20 * 8, "TaskFrame layout");
+_Static_assert(sizeof(InterruptFrame) == 21 * 8, "InterruptFrame layout");
+_Static_assert(OffsetOf(InterruptFrame, ErrorCode) == OffsetOf(TaskFrame, Rip),
+               "never copy these frames word-by-word");
 
 /* ============================================================================
  * EXTERNAL
@@ -133,6 +139,8 @@ VOID FreeTaskResources(Task *T) {
         VfsInodeUnref(T->Cwd);
         T->Cwd = NULLPTR;
     }
+
+    SignalFreeTask(T);
 
     FdTableCloseAll(&T->Fds);
 
@@ -501,6 +509,7 @@ STATIC VOID TaskInitCfsFields(Task *T) {
     T->OnRunQueue = FALSE;
     T->Cpu = -1;
     T->CpuAffinity = 0;
+    SignalInitTask(T);
 }
 
 STATIC VOID InheritStdChannels(Task *T) {

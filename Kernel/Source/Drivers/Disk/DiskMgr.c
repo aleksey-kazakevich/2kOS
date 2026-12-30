@@ -1813,17 +1813,7 @@ STATIC VOID DiskMgrRegisterOneDisk(Disk *Disk) {
         SysDeviceSetProp(Sd, "cfg_id", Disk->CfgId);
     SysDeviceSetPropU32(Sd, "is_root", Disk->IsRoot ? 1 : 0);
 
-    KDriver *Drv = NULLPTR;
-    switch (Disk->Type) {
-        case DISK_TYPE_PATA: Drv = KDriverFindByName("PataDisk"); break;
-        case DISK_TYPE_SATA: Drv = KDriverFindByName("SataDisk"); break;
-        case DISK_TYPE_NVME: Drv = KDriverFindByName("Nvme");     break;
-        case DISK_TYPE_RAM:  Drv = KDriverFindByName("RamDisk");  break;
-        default:             Drv = NULLPTR; break;
-    }
-
-    if (Drv) SysDeviceBindDriver(Sd, Drv);
-    else     SysDeviceSetState(Sd, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Sd, SYSDEV_STATE_ENABLED);
 
     UINTPTR Flags = SpinLockAcquireIrq(&GDiskLock);
 

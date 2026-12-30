@@ -12,11 +12,10 @@
 #include <Io/StdErr.h>
 #include <SysDevice.h>
 #include <SpinLock.h>
+#include <Asm/Mmio.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Cpu.h>
 #include <Asm/Io.h>
-#include <Asm/Mmio.h>
 #include <Return.h>
 #include <Audio.h>
 
@@ -157,7 +156,6 @@ typedef struct {
     UINT8          Vector;
     VOLATILE UINT32 IrqCount;
     SpinLock       Lock;
-    KDriver       *Driver;
     SysDevice     *SysDev;
 } Ac97State;
 
@@ -566,8 +564,7 @@ STATIC SysDevice *Ac97RegisterSysDevice(VOID) {
     SysDeviceSetPropHex(Dev, "buf_phys", GAc97.BufPhys);
     SysDeviceSetPropU32(Dev, "vector", GAc97.Vector);
     SysDeviceSetPropU32(Dev, "gsi", GAc97.Gsi);
-    if (GAc97.Driver) SysDeviceBindDriver(Dev, GAc97.Driver);
-    else              SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
     return Dev;
 }
 
@@ -746,8 +743,6 @@ STATIC INT Ac97Attach(PciDevice *Dev) {
     }
 
     /* Register. */
-    GAc97.Driver = KDriverGenerateStruct("AC97", DCL1, TRUE, &GAc97, NULLPTR);
-    if (GAc97.Driver) KDriverRegister(GAc97.Driver);
     Ac97RegisterSysDevice();
     AudioRegisterBackend(&GAc97AudioBackend);
     GAc97Ready = TRUE;

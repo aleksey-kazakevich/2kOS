@@ -120,15 +120,6 @@ STATIC VOID DumpTree(SysDevice *Dev, INT Depth, BOOL IsLast) {
     /* removed: BaseconSetColors */
     StdOutPrintf("]");
 
-    // Driver binding
-    if (Dev->Driver) {
-        /* removed: BaseconSetColors */
-        StdOutPrintf(" <%s>", Dev->Driver->Name);
-    }
-
-    /* removed: BaseconSetColors */
-    StdOutPrintf("\n");
-
     // Children
     ListHead *Pos;
     ListHead *Head = &Dev->Children;
@@ -232,16 +223,6 @@ STATIC VOID PrintDeviceInfo(SysDevice *Dev) {
                       Dev->Parent->Name);
     } else {
         StdOutPrintf("  parent:      (none)\n");
-    }
-
-    // Driver
-    if (Dev->Driver) {
-        StdOutPrintf("  driver:      ");
-        /* removed: BaseconSetColors */
-        StdOutPrintf("%s\n", Dev->Driver->Name);
-    } else {
-        /* removed: BaseconSetColors */
-        StdOutPrintf("  driver:      (none)\n");
     }
 
     // Children

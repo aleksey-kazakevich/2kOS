@@ -80,7 +80,15 @@ SyscallEntry:
     mov [rsp], rax
     cli
 
-    ; Restore RAX (SignalCheckAndDeliver may have modified it for signal delivery)
+    ; ========================================================================
+    ; SIGNAL DELIVERY
+    ; Pass pointer to InterruptFrame (R15 field) to SignalCheckAndDeliver.
+    ; FramePtr = RSP - 112 (14 registers * 8 bytes before RAX)
+    ; ========================================================================
+    mov rdi, rsp
+    call SignalCheckAndDeliver
+
+    ; Restore RAX (SignalCheckAndDeliver may have modified it to -EINTR)
     mov rax, [rsp]
 
     ; 1. Pop all 15 GPRs. RSP will now point to the fake ErrorCode.
@@ -88,7 +96,7 @@ SyscallEntry:
     
     ; 2. Skip the fake ErrorCode (8 bytes). RSP will now point to RIP.
     add rsp, 8
-    
+
     ; 3. Return to user space
     iretq
 
@@ -131,6 +139,12 @@ SyscallInt80Handler:
     ; Save result
     mov [rsp], rax
     cli
+
+    ; ========================================================================
+    ; SIGNAL DELIVERY
+    ; ========================================================================
+    mov rdi, rsp
+    call SignalCheckAndDeliver
 
     ; Restore RAX
     mov rax, [rsp]

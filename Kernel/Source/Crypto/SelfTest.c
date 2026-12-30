@@ -48,19 +48,25 @@ STATIC CONST struct {
     CONST CHAR *Name;
     INT (*Test)(VOID);
 } Tests[] = {
+#ifdef CONFIG_CRYPTO_CHACHA20
     {"ChaCha20", TestChaCha20},
+#endif
+#ifdef CONFIG_CRYPTO_RNG
     {"RNG",     TestRng},
+#endif
+#ifdef CONFIG_CRYPTO_SHA256
     {"SHA-256", Sha256SelfTest},
+#endif
+#ifdef CONFIG_CRYPTO_HMAC
     {"HMAC-SHA-256", HmacSha256SelfTest},
+#endif
     {NULLPTR, NULLPTR}
 };
 
 INT CryptoSelfTest(VOID) {
     INT Passed = 0;
     INT Failed = 0;
-
-    StdOutPrint("crypto: running selftest...\n");
-    
+    StdOutPrintf("crypto: running selftest...\n");
     for (INT I = 0; Tests[I].Name; I++) {
         if (Tests[I].Test() == CRYPTO_OK) {
             StdOutPrintf("  '%s' test passed\n", Tests[I].Name);
@@ -70,6 +76,5 @@ INT CryptoSelfTest(VOID) {
             Failed++;
         }
     }
-    
     return (Failed == 0) ? CRYPTO_OK : CRYPTO_ERR_HARDWARE_FAIL;
 }

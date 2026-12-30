@@ -52,6 +52,14 @@
 
 #define EOVERFLOW   75   /* Value too large for data type */
 
+#define ENOTSOCK    88
+#define EAFNOSUPPORT 97
+#define EADDRINUSE  98
+#define ENOTCONN    107
+#define ECONNREFUSED 111
+#define EMSGSIZE    90
+#define ENOBUFS     105
+
 #define ENOTSUP     EOPNOTSUPP
 #define EOPNOTSUPP  95   /* Operation not supported */
 

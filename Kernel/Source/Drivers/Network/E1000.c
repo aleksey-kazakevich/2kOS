@@ -13,7 +13,6 @@
 #include <SpinLock.h>
 #include <Asm/Mmio.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 
@@ -140,7 +139,6 @@ typedef struct E1000Device {
     UINT32            Gsi;
     UINT8             Vector;
 
-    KDriver          *Driver;
     SysDevice        *SysDev;
     BOOL              Initialized;
 
@@ -452,7 +450,6 @@ STATIC VOID E1000RegisterSysDevice(E1000Device *D, SysDevice *PciDev) {
     }
 
     SysDeviceSetState(D->SysDev, SYSDEV_STATE_ENABLED);
-    if (D->Driver) SysDeviceBindDriver(D->SysDev, D->Driver);
 }
 
 STATIC INT E1000Probe(PciDevice *Pci) {
@@ -556,10 +553,6 @@ STATIC INT E1000Attach(PciDevice *Pci) {
 
     D->Initialized = TRUE;
     E1000EnableInterrupts(D);
-
-    /* KDriver and SysDevice registration. */
-    D->Driver = KDriverGenerateStruct("E1000", DCL1, TRUE, D, NULLPTR);
-    if (D->Driver) KDriverRegister(D->Driver);
 
     SysDevice *PciDev = SysDeviceFind("PCI0");
     E1000RegisterSysDevice(D, PciDev);

@@ -2,7 +2,6 @@
 
 #include <Drivers/Ps2/Ps2.h>
 #include <SysDevice.h>
-#include <KDriver.h>
 #include <Types.h>
 
 // ============================================================================
@@ -92,7 +91,6 @@ typedef struct {
     UINT8 SampleRate;
     UINT8 Resolution;
     UINT32 Gsi;
-    KDriver *Driver;
 } Ps2MouseState;
 
 // ============================================================================

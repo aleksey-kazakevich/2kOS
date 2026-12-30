@@ -10,7 +10,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Cpu.h>
 #include <Return.h>
 #include <Idt.h>

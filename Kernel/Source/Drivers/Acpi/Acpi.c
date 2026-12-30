@@ -1008,9 +1008,6 @@ STATIC VOID AcpiRegBus(VOID) {
     SysDeviceSetPropU32(GAcpiDevice, "ssdt_count", (UINT32)GAcpi.SsdtCount);
     SysDeviceSetPropU32(GAcpiDevice, "table_count", GAcpi.Registry.Count);
     SysDeviceSetState(GAcpiDevice, SYSDEV_STATE_ENABLED);
-
-    KDriver *Drv = KDriverFindByName("ACPI");
-    if (Drv) SysDeviceBindDriver(GAcpiDevice, Drv);
 }
 
 STATIC VOID AcpiRegFadt(VOID) {

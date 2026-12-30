@@ -2,7 +2,6 @@
 
 #include <SysDevice.h>
 #include <SpinLock.h>
-#include <KDriver.h>
 #include <Types.h>
 
 /* ============================================================================

@@ -128,3 +128,5 @@ EXTERN(Task, InitTask);
 
 /* Global list of all tasks */
 EXTERN(Task, *TaskRing);
+
+EXTERN(SpinLock, GSchedLock);

@@ -11,7 +11,6 @@
 #include <Io/StdErr.h>
 #include <Lib/StdIo.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 #include <Mutex.h>
@@ -110,7 +109,6 @@ typedef struct {
     VOLATILE UINT32 CmdDoneCode;
     VOLATILE UINT32 CmdDoneSlot;
     XhciDev        *Slots[256];
-    KDriver        *Driver;
     SysDevice      *SysDev;
     BOOL            Msi;
     VOLATILE BOOL   RootChange;
@@ -1196,9 +1194,6 @@ STATIC INT XhciAttach(PciDevice *Pci) {
         HalIrqUnmask(H->Base.Gsi);
     }
 
-    H->Driver = KDriverGenerateStruct("xHCI", DCL1, TRUE, H, NULLPTR);
-    if (H->Driver) KDriverRegister(H->Driver);
-
     SysDevice *PciBus = PciGetSysDevice();
     if (!PciBus) PciBus = SysDeviceGetRoot();
     H->SysDev = SysDeviceCreate(PciBus, H->Base.Name,
@@ -1212,7 +1207,6 @@ STATIC INT XhciAttach(PciDevice *Pci) {
         SysDeviceSetPropU32(H->SysDev, "vector", H->Base.Vector);
         SysDeviceSetProp(H->SysDev, "msi", H->Msi ? "yes" : "no");
         SysDeviceSetState(H->SysDev, SYSDEV_STATE_ENABLED);
-        if (H->Driver) SysDeviceBindDriver(H->SysDev, H->Driver);
     }
 
     H->Base.Initialized = TRUE;

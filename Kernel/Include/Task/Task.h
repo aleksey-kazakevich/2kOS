@@ -3,6 +3,7 @@
 #include <Task/Frame.h>
 #include <Fs/FdTable.h>
 #include <KObj/KObj.h>
+#include <Signal.h>
 #include <Fs/Vfs.h>
 #include <Types.h>
 #include <User.h>
@@ -94,5 +95,20 @@ typedef struct Task {
     UINT32 Groups[USER_MAX_GROUPS_PER_TASK];
     UINT32 GroupCount;
 
+    /* === Signals === */
+    UINT64       SigPending[1];    /* 64-bit bitmap */
+    UINT64       SigBlocked[1];    /* 64-bit bitmap */
+    SigAction    SigActions[SIG_MAX];
+    SigPending  *SigQueue;
+    SpinLock     SigLock;
+
     struct VfsInode *Cwd;
 } ATTRIBUTE(aligned(16)) Task;
+
+#define TASK_ISUSER_OFFSET   OffsetOf(Task, IsUser)
+#define TASK_REGS_OFFSET     OffsetOf(Task, Regs)
+#define TASKFRAME_RSP        OffsetOf(TaskFrame, Rsp)
+#define TASKFRAME_RIP        OffsetOf(TaskFrame, Rip)
+#define TASKFRAME_RDI        OffsetOf(TaskFrame, Rdi)
+#define TASKFRAME_RSI        OffsetOf(TaskFrame, Rsi)
+#define TASKFRAME_RDX        OffsetOf(TaskFrame, Rdx)

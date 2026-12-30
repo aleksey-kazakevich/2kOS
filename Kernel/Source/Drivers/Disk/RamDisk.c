@@ -5,7 +5,6 @@
 #include <Lib/String.h>
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
-#include <KDriver.h>
 #include <Return.h>
 
 #define RAMDISK_SECTOR_SIZE 512
@@ -167,5 +166,4 @@ VOID RamDiskDestroy(Disk *RamDisk) {
 
 VOID RamDiskInit(VOID) {
     MemSet(GRamDisks, 0, sizeof(GRamDisks));
-    KDriverRegister(KDriverGenerateStruct("RamDisk", DCL2, TRUE, NULLPTR, NULLPTR));
 }

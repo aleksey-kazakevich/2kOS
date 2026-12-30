@@ -178,7 +178,9 @@ VOID PowerShutdown(VOID) {
     PowerSyncAndStopOthers();
 
     /* 3. ACPI S5. If it works, we never return. */
+#ifdef CONFIG_ACPI
     AcpiShutdown();
+#endif
 
     StdOutPrintf("power: ACPI shutdown failed, halting\n");
     PowerHaltLoop();
@@ -195,7 +197,9 @@ VOID PowerReboot(VOID) {
     PowerSyncAndStopOthers();
 
     /* Try ACPI reset register / keyboard controller / CF9. */
+#ifdef CONFIG_ACPI
     AcpiReboot();
+#endif
 
     StdOutPrintf("power: ACPI reboot failed, halting\n");
     PowerHaltLoop();

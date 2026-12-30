@@ -6,11 +6,9 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <SysDevice.h>
-#include <KDriver.h>
 #include <Return.h>
 
 STATIC NetworkDevice GLoopbackDev;
-STATIC KDriver      *GLoopbackDriver = NULLPTR;
 STATIC SysDevice    *GLoopbackSysDev = NULLPTR;
 STATIC BOOL          GLoopbackInitialized = FALSE;
 
@@ -96,10 +94,6 @@ INT LoopbackInit(VOID) {
     IpV4RouteAdd(IPV4(127, 0, 0, 0), IPV4(255, 0, 0, 0), 0,
                  IPV4(127, 0, 0, 1), &GLoopbackDev, 0);
 
-    GLoopbackDriver = KDriverGenerateStruct("Loopback", DCL1, TRUE,
-                                            &GLoopbackDev, NULLPTR);
-    if (GLoopbackDriver) KDriverRegister(GLoopbackDriver);
-
     SysDevice *Root = SysDeviceGetRoot();
     if (Root) {
         GLoopbackSysDev = SysDeviceCreate(Root, "lo",
@@ -116,9 +110,6 @@ INT LoopbackInit(VOID) {
             SysDeviceSetProp(GLoopbackSysDev, "netmask", "255.0.0.0");
 
             SysDeviceSetState(GLoopbackSysDev, SYSDEV_STATE_ENABLED);
-            if (GLoopbackDriver) {
-                SysDeviceBindDriver(GLoopbackSysDev, GLoopbackDriver);
-            }
         }
     }
 

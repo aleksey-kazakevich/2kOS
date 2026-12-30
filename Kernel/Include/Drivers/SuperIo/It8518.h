@@ -2,7 +2,6 @@
 
 #include <SysDevice.h>
 #include <SpinLock.h>
-#include <KDriver.h>
 #include <Types.h>
 
 /* ============================================================================
@@ -144,7 +143,6 @@ typedef struct {
     SysDevice  *SysDev;
     SysDevice  *EcSysDev;
     SysDevice  *SioSysDev;
-    KDriver    *Driver;
     SpinLock    Lock;
 } It8518StateStruct;
 

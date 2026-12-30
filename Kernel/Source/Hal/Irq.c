@@ -17,22 +17,33 @@ STATIC VOLATILE BOOL GHalIrqReady = FALSE;
 
 INT HalIrqInit(VOID) {
     if (GHalIrqReady) RETURN(SUCCESS);
+    INT Rc = 0;
+    BOOL AnyInit = FALSE;
 
-    INT Rc = ApicInit();
+#ifdef CONFIG_IRQ_APIC
+    Rc = ApicInit();
     if (Rc != SUCCESS) {
         StdErrPrintf("hal/irq: ApicInit failed (%d)\n", Rc);
         RETURN(Rc);
     }
-
     ApicEnable();
+    AnyInit = TRUE;
+#endif
 
+#ifdef CONFIG_IRQ_IOAPIC
     Rc = IoapicInit();
     if (Rc != SUCCESS) {
         StdErrPrintf("hal/irq: IoapicInit failed (%d)\n", Rc);
         RETURN(Rc);
     }
-
     IoapicMaskAll();
+    AnyInit = TRUE;
+#endif
+
+    if (!AnyInit) {
+        StdWarnPrintf("hal/irq: no interrupt controllers enabled\n");
+        RETURN(NOT_SUPPORTED);
+    }
 
     GHalIrqReady = TRUE;
     RETURN(SUCCESS);

@@ -1,3 +1,5 @@
+#pragma once
+
 #include <Drivers/Acpi/AcpiTables.h>
 #include <SysDevice.h>
 #include <Types.h>

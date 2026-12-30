@@ -38,6 +38,12 @@ SECTIONS
         *(.text)
         *(.text*)
         *(.apboot)
+
+        . = ALIGN(4096);
+        __vrf_start = .;
+        KEEP(*(.vrf))
+        __vrf_end = .;
+
         KernelTextEnd = .;
     } :text
 
@@ -47,8 +53,18 @@ SECTIONS
     .rodata : AT(KernelPhysStart + (KernelRodataStart - KernelVirtStart)) {
         *(.rodata)
         *(.rodata*)
-
         KEEP(*(.checksum))
+
+        /* .canary и .vrf_canary — данные, остаются в .rodata */
+        . = ALIGN(4096);
+        __canary_start = .;
+        KEEP(*(.canary))
+        __canary_end = .;
+
+        . = ALIGN(4096);
+        __vrf_canary_start = .;
+        KEEP(*(.vrf_canary))
+        __vrf_canary_end = .;
     } :rodata
     KernelRodataEnd = .;
 

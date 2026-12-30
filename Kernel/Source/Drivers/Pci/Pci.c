@@ -7,7 +7,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Lib/StdIo.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 #include <Types.h>
@@ -445,8 +444,6 @@ VOID PciInit(VOID) {
      * PciScanBus(0) already covers everything.
      */
     PciScanBus(0, 0);
-
-    KDriverRegister(KDriverGenerateStruct("PCI", DCL0, TRUE, NULLPTR, NULLPTR));
 
     PciRegisterSysDevices();
 
@@ -1016,19 +1013,7 @@ STATIC VOID PciRegisterOne(PciDevice *Dev) {
     SysDeviceSetPropU32(Sd, "msi_enabled", Dev->MsiEnabled ? 1 : 0);
     SysDeviceSetPropU32(Sd, "msix_enabled",Dev->MsiXEnabled ? 1 : 0);
 
-    KDriver *Drv = NULLPTR;
-    if (Dev->ClassCode == PCI_CLASS_STORAGE && Dev->SubClass == 0x01) {
-        Drv = KDriverFindByName("PataDisk");
-    } else if (Dev->ClassCode == PCI_CLASS_STORAGE && Dev->SubClass == 0x06) {
-        Drv = KDriverFindByName("SataDisk");
-    } else if (Dev->ClassCode == PCI_CLASS_DISPLAY) {
-        Drv = KDriverFindByName("Framebuffer");
-    } else if (Dev->ClassCode == PCI_CLASS_BRIDGE && Dev->SubClass == 0x00) {
-        Drv = KDriverFindByName("PCI");
-    }
-
-    if (Drv) SysDeviceBindDriver(Sd, Drv);
-    else     SysDeviceSetState(Sd, SYSDEV_STATE_PRESENT);
+    SysDeviceSetState(Sd, SYSDEV_STATE_PRESENT);
 }
 
 UINT32 PciRegisterSysDevices(VOID) {
@@ -1052,9 +1037,6 @@ UINT32 PciRegisterSysDevices(VOID) {
             SysDeviceSetPropHex(GPciSysRoot, "ecam_base", GEcam.Base);
         }
         SysDeviceSetState(GPciSysRoot, SYSDEV_STATE_ENABLED);
-
-        KDriver *Drv = KDriverFindByName("PCI");
-        if (Drv) SysDeviceBindDriver(GPciSysRoot, Drv);
     }
 
     UINT32 Count = 0;

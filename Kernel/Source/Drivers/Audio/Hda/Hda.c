@@ -14,7 +14,6 @@
 #include <SpinLock.h>
 #include <Asm/Mmio.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Cpu.h>
 #include <Return.h>
 #include <Audio.h>
@@ -183,7 +182,6 @@ typedef struct {
     VOLATILE UINT32 IrqCount;
 
     SpinLock  Lock;
-    KDriver  *Driver;
     SysDevice *SysDev;
 } HdaState;
 
@@ -770,8 +768,7 @@ STATIC SysDevice *HdaRegisterSysDevice(VOID) {
     SysDeviceSetPropU32(Dev, "ring_size", HDA_RING_SIZE);
     SysDeviceSetPropU32(Dev, "vector", GHda.Vector);
     SysDeviceSetPropU32(Dev, "gsi", GHda.Gsi);
-    if (GHda.Driver) SysDeviceBindDriver(Dev, GHda.Driver);
-    else             SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
     return Dev;
 }
 
@@ -856,8 +853,6 @@ STATIC INT HdaAttach(PciDevice *Dev) {
     }
 
     /* Register */
-    GHda.Driver = KDriverGenerateStruct("HDA", DCL1, TRUE, &GHda, NULLPTR);
-    if (GHda.Driver) KDriverRegister(GHda.Driver);
     HdaRegisterSysDevice();
     AudioRegisterBackend(&GHdaAudioBackend);
 

@@ -1,11 +1,11 @@
 #pragma once
 
-#include <Scheduler.h>
+#include <Interrupt.h>
 #include <Types.h>
 
-/* ============================================================================
- * Signal numbers (Linux x86_64)
- * ========================================================================== */
+struct Task;  // Forward declaration
+
+/* Signal numbers */
 #define SIGHUP     1
 #define SIGINT     2
 #define SIGQUIT    3
@@ -39,7 +39,6 @@
 #define SIGSYS    31
 #define SIGRTMIN  34
 #define SIGRTMAX  64
-
 #define SIG_MAX   64
 
 /* sa_flags */
@@ -52,67 +51,20 @@
 #define SA_RESETHAND  0x80000000
 #define SA_RESTORER   0x04000000
 
-/* si_code for SIGCHLD */
-#define CLD_EXITED    1
-#define CLD_KILLED    2
-#define CLD_DUMPED    3
-#define CLD_TRAPPED   4
-#define CLD_STOPPED   5
-#define CLD_CONTINUED 6
+/* Special handler values */
+#define SIG_DFL  ((UINT64)0)
+#define SIG_IGN  ((UINT64)1)
 
-/* siginfo_t — Linux layout */
-typedef struct {
-    INT32  SiSigno;
-    INT32  SiErrno;
-    INT32  SiCode;
-    union {
-        struct {
-            UINT32 Pid;
-            UINT32 Uid;
-        } Kill;
-        struct {
-            UINT32 Pid;
-            UINT32 Uid;
-            INT32  Status;
-        } Sigchld;
-        struct {
-            UINT64 Addr;
-        } Sigfault;
-        INT32 Pad[28];
-    } Sifields;
-} SigInfo;
-
-/* ucontext_t — minimal subset for signal delivery */
-typedef struct {
-    UINT64 UContextFlags;
-    UINT64 UContextLink;     /* link to previous context */
-    UINT64 StackSSSp;
-    UINT64 StackSSSize;
-    UINT64 StackSSFlags;
-    /* Signal mask */
-    UINT64 SigMask[1];       /* 64 bits */
-    /* GREGSET: 23 registers + RFLAGS + CS + SS + FS_BASE + GS_BASE + DS + ES + FS + GS */
-    UINT64 GRegs[27];
-    /* FP state (we don't save/restore it yet) */
-    UINT64 FpState[512 / 8];
-} UContext;
-
-/* rt_sigframe — what we push on user stack */
-typedef struct {
-    UContext      Uc;
-    SigInfo       Info;
-    UINT64        Pretcode;    /* restorer trampoline */
-} RtSigFrame;
-
-/* sigaction (user-visible) */
+/* User-space visible sigaction (matches Linux layout exactly).
+ * This is what user-space passes to rt_sigaction. */
 typedef struct {
     UINT64 SaHandler;   /* SIG_DFL=0, SIG_IGN=1, or user ptr */
     UINT64 SaFlags;
-    UINT64 SaRestorer;  /* glibc restorer */
-    UINT64 SaMask[1];   /* 64-bit mask */
+    UINT64 SaRestorer;  /* glibc restorer trampoline */
+    UINT64 SaMask[1];   /* 64-bit signal mask */
 } UserSigAction;
 
-/* Kernel-side sigaction */
+/* Kernel-side sigaction (internal representation) */
 typedef struct {
     UINT64 Handler;
     UINT64 Flags;
@@ -128,18 +80,47 @@ typedef struct SigPending {
     struct SigPending   *Next;
 } SigPending;
 
-/* ============================================================================
- * Kernel API
- * ========================================================================== */
+/*
+ * Signal frame layout on user stack:
+ *   [RtSigFrame]
+ *     - UContext (saved registers)
+ *     - SigInfo
+ *     - Pretcode (trampoline: mov rax,15; syscall)
+ */
+typedef struct {
+    UINT64 UContextFlags;
+    UINT64 UContextLink;
+    UINT64 StackSSSp;
+    UINT64 StackSSSize;
+    UINT64 StackSSFlags;
+    UINT64 SigMask[1];
+    UINT64 GRegs[27];
+    UINT64 FpState[64];
+} UContext;
+
+typedef struct {
+    INT32  SiSigno;
+    INT32  SiErrno;
+    INT32  SiCode;
+    union {
+        struct { UINT32 Pid; UINT32 Uid; } Kill;
+        INT32 Pad[28];
+    } Sifields;
+} SigInfo;
+
+typedef struct {
+    UINT64        Pretcode;
+    UContext      Uc;
+    SigInfo       Info;
+} RtSigFrame;
+
+/* Public API */
 VOID  SignalInitTask(struct Task *T);
 VOID  SignalFreeTask(struct Task *T);
 INT   SignalSend(INT Pid, INT Sig, INT Code, UINT32 SenderPid);
 INT   SignalSendToTask(struct Task *T, INT Sig, INT Code, UINT32 SenderPid);
 BOOL  SignalHasPending(struct Task *T);
-INT   SignalDeliver(struct Task *T, UINT64 *OutRsp, UINT64 *OutRip,
-                    UINT64 *OutRdi, UINT64 *OutRsi, UINT64 *OutRdx);
-VOID  SignalHandleChildExit(struct Task *Child, INT ExitCode);
-
-/* Special handler values */
-#define SIG_DFL  ((UINT64)0)
-#define SIG_IGN  ((UINT64)1)
+INT SignalDeliver(struct Task *T, InterruptFrame *Frame,
+                  UINT64 *OutRsp, UINT64 *OutRip,
+                  UINT64 *OutRdi, UINT64 *OutRsi, UINT64 *OutRdx);
+VOID  SignalCheckAndDeliver(VOID *FramePtr);

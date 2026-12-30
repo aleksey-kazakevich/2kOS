@@ -6,14 +6,13 @@
 #include <Time/Timer.h>
 #include <Mem/Paging.h>
 #include <Usb/UsbHub.h>
+#include <Io/StdWarn.h>
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
-#include <Io/StdWarn.h>
 #include <Lib/StdIo.h>
-#include <Asm/Io.h>
 #include <Usb/Usb.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
+#include <Asm/Io.h>
 #include <Return.h>
 
 #define UHCI_MAX_HC         4

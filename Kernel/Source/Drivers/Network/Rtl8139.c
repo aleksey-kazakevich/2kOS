@@ -13,7 +13,6 @@
 #include <SysDevice.h>
 #include <SpinLock.h>
 #include <Hal/Irq.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 
@@ -108,7 +107,6 @@ typedef struct Rtl8139Device {
     UINT32          Gsi;
     UINT8           Vector;
 
-    KDriver        *Driver;
     SysDevice      *SysDev;
     BOOL            Initialized;
 
@@ -427,7 +425,6 @@ STATIC VOID RtlRegisterSysDevice(Rtl8139Device *D, SysDevice *PciDev) {
     }
 
     SysDeviceSetState(D->SysDev, SYSDEV_STATE_ENABLED);
-    if (D->Driver) SysDeviceBindDriver(D->SysDev, D->Driver);
 }
 
 STATIC INT Rtl8139Probe(PciDevice *Pci) {
@@ -503,9 +500,6 @@ STATIC INT Rtl8139Attach(PciDevice *Pci) {
 
     RtlEnableInterrupts(D);
     D->Initialized = TRUE;
-
-    D->Driver = KDriverGenerateStruct("Rtl8139", DCL1, TRUE, D, NULLPTR);
-    if (D->Driver) KDriverRegister(D->Driver);
 
     SysDevice *PciDev = SysDeviceFind("PCI0");
     RtlRegisterSysDevice(D, PciDev);

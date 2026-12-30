@@ -63,9 +63,6 @@ STATIC VOID SysDeviceDestroyRecursiveLocked(SysDevice *Dev) {
         SysDeviceDestroyRecursiveLocked(Child);
     }
 
-    // Unlink the driver (just reset the field, without calling external ones)
-    Dev->Driver = NULLPTR;
-
     SysDeviceRemoveFromParentLocked(Dev);
     SysDeviceRemoveFromListLocked(Dev);
 
@@ -255,30 +252,6 @@ CONST CHAR *SysDeviceTypeToString(SysDeviceType Type) {
 VOID SysDeviceSetState(SysDevice *Dev, SysDeviceState State) {
     if (!Dev) return;
     Dev->State = State;
-}
-
-INT SysDeviceBindDriver(SysDevice *Dev, KDriver *Driver) {
-    if (!Dev || !Driver) RETURN(NO_OBJECT);
-    if (Dev->Driver) RETURN(ALREADY_EXISTS);
-
-    Dev->Driver = Driver;
-    Dev->State = SYSDEV_STATE_ENABLED;
-
-    RETURN(SUCCESS);
-}
-
-INT SysDeviceUnbindDriver(SysDevice *Dev) {
-    if (!Dev) RETURN(NO_OBJECT);
-    if (!Dev->Driver) RETURN(NO_OBJECT);
-
-    Dev->Driver = NULLPTR;
-    Dev->State = SYSDEV_STATE_DISABLED;
-
-    RETURN(SUCCESS);
-}
-
-KDriver *SysDeviceGetDriver(SysDevice *Dev) {
-    return Dev ? Dev->Driver : NULLPTR;
 }
 
 INT SysDeviceAddResource(SysDevice *Dev, SysDeviceResType Type,

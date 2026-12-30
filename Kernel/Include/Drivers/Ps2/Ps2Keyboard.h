@@ -1,7 +1,6 @@
 #pragma once
 
 #include <SysDevice.h>
-#include <KDriver.h>
 #include <Return.h>
 #include <Types.h>
 

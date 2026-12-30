@@ -3,7 +3,6 @@
 #include <Lib/String.h>
 #include <Mem/Paging.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Return.h>
 
 Framebuffer GFramebuffer = {0};
@@ -326,9 +325,6 @@ INT FramebufferInit(UINT64 PhysAddr, UINT32 Width, UINT32 Height,
 
     GFramebuffer.Initialized = TRUE;
 
-    KDriverRegister(KDriverGenerateStruct("Framebuffer", 0, TRUE,
-                                           NULLPTR, NULLPTR));
-
     /* Blank both buffers at startup. */
     FramebufferClearBackRaw(0xFF000000u);
     FramebufferSwapBuffers();
@@ -412,9 +408,7 @@ SysDevice *FramebufferRegisterSysDevice(VOID) {
                          (UINT64)(UINTPTR)GFramebuffer.VirtAddr);
     SysDeviceSetPropU64(Display, "size_bytes", FbSize);
 
-    KDriver *Drv = KDriverFindByName("Framebuffer");
-    if (Drv) SysDeviceBindDriver(Display, Drv);
-    else     SysDeviceSetState(Display, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Display, SYSDEV_STATE_ENABLED);
 
     return Display;
 }

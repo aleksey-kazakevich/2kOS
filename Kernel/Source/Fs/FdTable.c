@@ -1,3 +1,4 @@
+#include <Network/Socket.h>
 #include <Mem/Allocator.h>
 #include <Lib/String.h>
 #include <Fs/FdTable.h>
@@ -18,7 +19,9 @@ STATIC VOID FdEntryClose(FdEntry *E) {
         if (E->Obj) { KObjUnref(E->Obj); E->Obj = NULLPTR; }
     } else if (E->Kind == FD_KIND_PIPE) {
         if (E->PipeEnd) { PipeCloseEnd(E->PipeEnd); E->PipeEnd = NULLPTR; }
-    }
+    } else if (E->Kind == FD_KIND_SOCKET) {
+    	if (E->Sock) { SocketClose(E->Sock); E->Sock = NULLPTR; }
+	}
     E->Kind = FD_KIND_FREE;
     E->Flags = 0;
     E->Offset = 0;

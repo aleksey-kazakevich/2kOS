@@ -96,6 +96,8 @@ STATIC UINT64 FindRsdp(VOID) {
 }
 
 INT InitAcpiAndApic(VOID) {
+#ifdef CONFIG_ACPI
+
     Outb(0x21, 0xFF);
     Outb(0xA1, 0xFF);
 
@@ -173,6 +175,8 @@ INT InitAcpiAndApic(VOID) {
                           Ioapic->GsiBase);
         }
     }
+
+#endif
     
     StdOutPrintf("apic: initializing... ");
     
@@ -184,7 +188,9 @@ INT InitAcpiAndApic(VOID) {
     StdOutPrintf("acpi: interrupt HAL ready (id=%u, x2apic=%u)\n",
                  HalIrqGetLocalApicId(), HalIrqIsX2Apic());
 
+#ifdef CONFIG_ACPI
     AcpiSciInit();
+#endif
     
     RETURN(SUCCESS);
 }

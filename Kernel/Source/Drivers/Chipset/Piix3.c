@@ -8,7 +8,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <SysDevice.h>
-#include <KDriver.h>
 #include <Return.h>
 #include <Asm/Io.h>
 
@@ -33,8 +32,6 @@ typedef struct {
     SysDevice  *IdeSysDev;
     SysDevice  *UsbSysDev;
     SysDevice  *PmSysDev;
-
-    KDriver    *Driver;
 } Piix3State;
 
 STATIC Piix3State GPiix3 = {0};
@@ -327,6 +324,7 @@ STATIC VOID Piix3ProbeOne(PciDevice *Dev) {
  * Init
  * ========================================================================== */
 INT Piix3Init(VOID) {
+#ifdef CONFIG_CHIPSET_PIIX3
     if (GPiix3.Present) return ALREADY_EXISTS;
     MemSet(&GPiix3, 0, sizeof(GPiix3));
 
@@ -394,9 +392,6 @@ INT Piix3Init(VOID) {
             GPiix3.PmDetected = FALSE;
         }
     }
-
-    GPiix3.Driver = KDriverGenerateStruct("PIIX3", 0, TRUE, &GPiix3, NULLPTR);
-    if (GPiix3.Driver) KDriverRegister(GPiix3.Driver);
  
     Piix3RegisterSysDevices();
 
@@ -413,6 +408,7 @@ INT Piix3Init(VOID) {
     }
 
     return SUCCESS;
+#endif
 }
 
 /* ============================================================================

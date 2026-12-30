@@ -2,7 +2,6 @@
 
 #include <SysDevice.h>
 #include <SpinLock.h>
-#include <KDriver.h>
 #include <Types.h>
 
 #define COM1_PORT 0x3F8
@@ -91,7 +90,6 @@ typedef struct {
     BOOL   Initialized;
     BOOL   TransmitReady;
     BOOL   ReceiveReady;
-    KDriver *Driver;
     SpinLock Lock;
 } ComDevice;
 

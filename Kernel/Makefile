@@ -3,53 +3,95 @@ LD      := ld
 AS      := nasm
 QEMU    := qemu-system-x86_64
 OBJCOPY := objcopy
+PYTHON  := python3
 
-# Флаги компилятора
-# !!! ДОБАВЛЕНЫ ФЛАГИ -MMD -MP ДЛЯ АВТОМАТИЧЕСКОЙ ГЕНЕРАЦИИ ЗАВИСИМОСТЕЙ ОТ .h ФАЙЛОВ !!!
-BASE_CFLAGS := -ggdb3 -gstrict-dwarf -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP
+KCONFIG_SCRIPT := ../Tools/2kResolve.py
+KCONFIG_FILE   := ../2k.config
+KCONFIG_HEADER := Include/AutoConfig.h
+KCONFIG_MK     := Build/AutoConfig.mk
+
+ifdef AUTO_DEPS
+  KCONFIG_FLAGS := --auto-deps
+else
+  KCONFIG_FLAGS :=
+endif
+
+-include $(KCONFIG_MK)
+
+BASE_CFLAGS := -ggdb3 -gstrict-dwarf -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP -include Include/AutoConfig.h
 DEBUG_CFLAGS := -m64 -ggdb3 -gstrict-dwarf -O0 -DDEBUG -fno-lto -fno-omit-frame-pointer -fno-stack-protector -MMD -MP
 
-# Флаги линковки
 LDFLAGS := -m elf_x86_64 -nostdlib -static -T Link.ld --gc-sections --emit-relocs --no-eh-frame-hdr -z max-page-size=0x1000 -z common-page-size=0x1000 -Map=Bin/kernel.map
 
-# Флаги ассемблера
 ASMFLAGS       := -f elf64 -O2
 ASMFLAGS_DEBUG := -f elf64 -ggdb3 -gstrict-dwarf -F dwarf
 
-# Директории для исключения (не сканируем)
 EXCLUDE_DIRS :=
 
-# Функция для фильтрации файлов
 filter_sources = $(filter-out $(foreach dir,$(EXCLUDE_DIRS),./$(dir)/%),$(1))
 
-# Автоматический поиск всех исходников (с исключениями)
 SRCS_ASM := $(call filter_sources,$(shell find . -type f -name '*.asm' ! -path './Bin/*'))
 SRCS_C   := $(call filter_sources,$(shell find . -type f -name '*.c' ! -path './Bin/*'))
 SRCS_S   := $(call filter_sources,$(shell find . -type f -name '*.S' ! -path './Bin/*'))
 
-# Объекты (сохраняем структуру директорий)
+ifdef CONFIG_SRCS
+  SRCS_ASM := $(filter-out $(addprefix ./,$(filter %.asm,$(CONFIG_SRCS))),$(SRCS_ASM))
+  SRCS_C   := $(filter-out $(addprefix ./,$(filter %.c,$(CONFIG_SRCS))),$(SRCS_C))
+  SRCS_S   := $(filter-out $(addprefix ./,$(filter %.S,$(CONFIG_SRCS))),$(SRCS_S))
+endif
+
 ASM_OBJS := $(patsubst ./%.asm,Bin/%.asm.o,$(SRCS_ASM))
 C_OBJS   := $(patsubst ./%.c,Bin/%.c.o,$(SRCS_C))
 S_OBJS   := $(patsubst ./%.S,Bin/%.S.o,$(SRCS_S))
-OBJECTS  := $(S_OBJS) $(ASM_OBJS) $(C_OBJS)
 
-# !!! ГЕНЕРИРУЕМ СПИСОК .d ФАЙЛОВ НА ОСНОВЕ НАЙДЕННЫХ .c И .S ОБЪЕКТОВ !!!
+ifdef CONFIG_SRCS
+  CONFIG_C_OBJS   := $(filter %.c,$(CONFIG_SRCS))
+  CONFIG_S_OBJS   := $(filter %.S,$(CONFIG_SRCS))
+  CONFIG_ASM_OBJS := $(filter %.asm,$(CONFIG_SRCS))
+
+  CONFIG_C_OBJS   := $(patsubst %.c,Bin/%.c.o,$(CONFIG_C_OBJS))
+  CONFIG_S_OBJS   := $(patsubst %.S,Bin/%.S.o,$(CONFIG_S_OBJS))
+  CONFIG_ASM_OBJS := $(patsubst %.asm,Bin/%.asm.o,$(CONFIG_ASM_OBJS))
+
+  C_OBJS   += $(CONFIG_C_OBJS)
+  S_OBJS   += $(CONFIG_S_OBJS)
+  ASM_OBJS += $(CONFIG_ASM_OBJS)
+endif
+
+VRF_O := Build/2kvrf.o
+
+OBJECTS  := $(S_OBJS) $(ASM_OBJS) $(C_OBJS) $(VRF_O)
+
 DEPS     := $(patsubst Bin/%.c.o,Bin/%.c.d,$(C_OBJS)) $(patsubst Bin/%.S.o,Bin/%.S.d,$(S_OBJS))
 
 BUILD_KERNEL := Bin/kernel
 QEMU_OPTS ?=
 
-.PHONY: all clean builddir run debug list exclude-list clean-orphans
+.PHONY: all clean builddir run debug list exclude-list clean-orphans \
+        kconfig sync-config config menuconfig
 
-# ============================================================================
-# ОСНОВНАЯ СБОРКА
-# ============================================================================
+all: builddir kconfig clean-orphans $(OBJECTS) $(BUILD_KERNEL)
 
-all: builddir clean-orphans $(OBJECTS) $(BUILD_KERNEL)
+$(KCONFIG_FILE):
+	@echo "  GEN     $(KCONFIG_FILE) (first run, defaults)"
+	@$(PYTHON) $(KCONFIG_SCRIPT) --sync
 
-# ============================================================================
-# ПРОВЕРКА ORPHAN-ОБЪЕКТНИКОВ (простая версия)
-# ============================================================================
+kconfig: $(KCONFIG_FILE)
+	@echo "  KCONFIG resolving..."
+	@$(PYTHON) $(KCONFIG_SCRIPT) $(KCONFIG_FLAGS)
+	@echo "  KCONFIG done"
+
+sync-config:
+	@$(PYTHON) $(KCONFIG_SCRIPT) --sync
+	@echo "  2k.config updated with new defaults"
+
+config:
+	@$(EDITOR) $(KCONFIG_FILE)
+
+menuconfig:
+	@echo "  TUI menuconfig not yet implemented."
+	@echo "  Edit $(KCONFIG_FILE) directly, or run:"
+	@echo "    make config"
 
 clean-orphans:
 	@echo "=== Checking for orphan object files ==="
@@ -60,17 +102,14 @@ clean-orphans:
 				*.c.o)   src=$$(echo "$$obj" | sed 's|^Bin/||' | sed 's|\.c\.o$$|.c|') ;; \
 				*.asm.o) src=$$(echo "$$obj" | sed 's|^Bin/||' | sed 's|\.asm\.o$$|.asm|') ;; \
 				*.S.o)   src=$$(echo "$$obj" | sed 's|^Bin/||' | sed 's|\.S\.o$$|.S|') ;; \
+				Build/2kvrf.o) src="../2kvrf/Src/2kvrf.c" ;; \
 			esac; \
-			if [ ! -f "$$src" ]; then \
+			if [ -n "$$src" ] && [ ! -f "$$src" ]; then \
 				echo "  Removing orphan: $$obj"; \
 				rm -f "$$obj"; \
 			fi; \
 		fi; \
 	done
-
-# ============================================================================
-# ОСТАЛЬНЫЕ ПРАВИЛА
-# ============================================================================
 
 exclude-list:
 	@echo "=== Excluded directories ==="
@@ -83,33 +122,33 @@ list:
 	@echo "$(SRCS_C)" | tr ' ' '\n'
 	@echo "\n=== S files ==="
 	@echo "$(SRCS_S)" | tr ' ' '\n'
+	@echo "\n=== Config-enabled sources ==="
+	@echo "$(CONFIG_SRCS)" | tr ' ' '\n'
 	@echo "\n=== Total: $$(echo $(SRCS_ASM) $(SRCS_C) $(SRCS_S) | wc -w) files"
 
 builddir:
 	@mkdir -p Bin
+	@mkdir -p Build
 
-# Правило для создания директорий
 define create_dir
 	@mkdir -p $(dir $@)
 endef
 
-# Правила для asm
 Bin/%.asm.o: %.asm
 	$(call create_dir)
 	$(AS) $(ASMFLAGS) $< -o $@
 
-# Правила для c
 Bin/%.c.o: %.c
 	$(call create_dir)
 	$(CC) $(BASE_CFLAGS) $(EXTRA_CFLAGS) -c $< -o $@
 
-# Правила для .S (GNU as)
-# !!! ДОБАВЛЕНЫ ФЛАГИ BASE_CFLAGS ДЛЯ СБОРКИ .S, ЧТОБЫ ТАМ ТОЖЕ СЛЕДИЛИ ЗА ИНКЛЮДАМИ !!!
 Bin/%.S.o: %.S
 	$(call create_dir)
 	$(CC) $(BASE_CFLAGS) $(EXTRA_CFLAGS) -c -x assembler-with-cpp $< -o $@
 
-# Сборка ядра
+Build/2kvrf.o:
+	@true
+
 $(BUILD_KERNEL): $(OBJECTS) Link.ld
 	$(call create_dir)
 	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
@@ -132,8 +171,6 @@ run: all
 
 clean:
 	rm -rf Bin
+	rm -f $(KCONFIG_HEADER) $(KCONFIG_MK)
 
-# ============================================================================
-# !!! ПОДКЛЮЧЕНИЕ СГЕНЕРИРОВАННЫХ ФАЙЛОВ ЗАВИСИМОСТЕЙ !!!
-# ============================================================================
 -include $(DEPS)

@@ -5,7 +5,6 @@
 #include <SpinLock.h>
 #include <Asm/Mmio.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <PerCpu.h>
 #include <Return.h>
 
@@ -201,7 +200,6 @@ INT ApicInit(VOID) {
     if ((Ver & APIC_VERSION_MASK) == 0) RETURN(INCORRECT_VALUE);
     GApic.Version = Ver & APIC_VERSION_MASK;
 
-    KDriverRegister(KDriverGenerateStruct("LAPIC", 0, TRUE, NULLPTR, NULLPTR));
     ApicRegisterSysDevice();
 
     RETURN(SUCCESS);
@@ -315,12 +313,14 @@ UINT32 ApicGetId(VOID) {
 }
 
 VOID ApicEoi(VOID) {
+#ifdef CONFIG_IRQ_APIC
     if (!GApic.Enabled) return;
     if (CurrentCpuIsX2Apic()) {
         WriteMSR(X2APIC_MSR_EOI, 0);
     } else {
         if (GApic.Virt) MmioWrite32(GApic.Virt + LAPIC_EOI, 0);
     }
+#endif
 }
 
 UINT32 ApicGetVersion(VOID) {
@@ -333,6 +333,8 @@ UINT32 ApicGetVersion(VOID) {
 
 VOID ApicSendIpi(UINT32 ApicId, UINT32 Vector) {
     if (!GApic.Enabled) return;
+
+#ifdef CONFIG_IRQ_APIC
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
@@ -347,10 +349,14 @@ VOID ApicSendIpi(UINT32 ApicId, UINT32 Vector) {
     }
 
     SpinLockReleaseIrq(&GApicIcrLock, F);
+
+#endif
 }
 
 VOID ApicSendBroadcast(UINT32 Vector) {
     if (!GApic.Enabled) return;
+
+#ifdef CONFIG_IRQ_APIC
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
@@ -363,10 +369,13 @@ VOID ApicSendBroadcast(UINT32 Vector) {
     }
 
     SpinLockReleaseIrq(&GApicIcrLock, F);
+#endif
 }
 
 VOID ApicSendInit(UINT32 ApicId) {
     if (!GApic.Enabled) return;
+
+#ifdef CONFIG_IRQ_APIC
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
@@ -389,10 +398,14 @@ VOID ApicSendInit(UINT32 ApicId) {
     }
 
     SpinLockReleaseIrq(&GApicIcrLock, F);
+
+#endif
 }
 
 VOID ApicSendStartup(UINT32 ApicId, UINT32 Vector) {
     if (!GApic.Enabled) return;
+
+#ifdef CONFIG_IRQ_APIC
 
     UINTPTR F = SpinLockAcquireIrq(&GApicIcrLock);
 
@@ -409,6 +422,8 @@ VOID ApicSendStartup(UINT32 ApicId, UINT32 Vector) {
     }
 
     SpinLockReleaseIrq(&GApicIcrLock, F);
+
+#endif
 }
 
 STATIC CONST CHAR *ApicGetNodeName(VOID) {
@@ -457,9 +472,7 @@ SysDevice *ApicRegisterSysDevice(VOID) {
         SysDeviceSetPropHex(Dev, "acpi_lapic_addr", AcpiLocalApic);
     }
 
-    KDriver *Drv = KDriverFindByName("APIC");
-    if (Drv) SysDeviceBindDriver(Dev, Drv);
-    else     SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
 
     return Dev;
 }

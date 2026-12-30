@@ -151,8 +151,17 @@ typedef struct {
 #define SYS_RT_SIGRETURN   15
 #define SYS_KILL           62
 #define SYS_PIPE          22    /* pipe(int pipefd[2])          */
+#define SYS_PAUSE         34
 #define SYS_GETPID        39    /* getpid()                     */
-#define SYS_CLONE         56   
+#define SYS_SOCKET        41
+#define SYS_CONNECT		  42
+#define SYS_ACCEPT 		  43
+#define SYS_SENDTO        44
+#define SYS_RECVFROM      45
+#define SYS_BIND 		  49
+#define SYS_LISTEN        50
+#define SYS_SOCKETPAIR    53
+#define SYS_CLONE         56
 #define SYS_FORK          57
 #define SYS_EXECVE        59
 #define SYS_EXIT          60    /* exit(code)                   */
@@ -173,6 +182,7 @@ typedef struct {
 #define SYS_GETPPID      110    /* getppid()                    */
 #define SYS_GETGROUPS    115    /* getgroups(size, list)        */
 #define SYS_SETGROUPS    116    /* setgroups(size, list)        */
+#define SYS_RT_SIGPENDING 127
 #define SYS_ARCH_PRCTL   158
 #define SYS_UMOUNT2      166    /* umount2(target, flags)       */
 #define SYS_REBOOT       169    /* reboot(magic1, magic2, cmd, arg) */
@@ -524,6 +534,7 @@ UINT64 SysArchPrctlHandler (UINT64 Code, UINT64 Addr);
 UINT64 SysSetTidAddrHandler(UINT64 Ptr);
 UINT64 SysFutexHandler     (UINT64 Uaddr, UINT64 Op, UINT64 Val, UINT64 Timeout, UINT64 Uaddr2, UINT64 Val3);
 UINT64 SysExecveHandler(UINT64 PathPtr, UINT64 ArgvPtr, UINT64 EnvPtr);
+UINT64 SysPauseHandler(VOID);
 
 /* Exposed from Scheduler.c for fork. */
 EXTERN(VOLATILE INT, NextPid);
@@ -573,3 +584,17 @@ UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size);
 
 UINT64 Sys2KosMemInfoHandler(UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosSmbiosMemHandler(UINT64 BufPtr, UINT64 Size);
+
+UINT64 SysRtSigactionHandler(UINT64, UINT64, UINT64, UINT64);
+UINT64 SysRtSigprocmaskHandler(UINT64, UINT64, UINT64, UINT64);
+UINT64 SysRtSigreturnHandler(VOID);
+UINT64 SysRtSigpendingHandler(UINT64, UINT64);
+
+UINT64 SysSocketHandler(UINT64, UINT64, UINT64);
+UINT64 SysSocketpairHandler(UINT64, UINT64, UINT64, UINT64);
+UINT64 SysSendHandler(UINT64, UINT64, UINT64, UINT64);
+UINT64 SysRecvHandler(UINT64, UINT64, UINT64, UINT64);
+UINT64 SysBindHandler(UINT64, UINT64, UINT64);
+UINT64 SysListenHandler(UINT64, UINT64);
+UINT64 SysConnectHandler(UINT64, UINT64, UINT64);
+UINT64 SysAcceptHandler(UINT64, UINT64, UINT64);

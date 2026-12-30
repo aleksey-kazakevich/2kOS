@@ -7,7 +7,6 @@
 #include <SpinLock.h>
 #include <SysDevice.h>
 #include <Asm/Mmio.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 
@@ -152,13 +151,14 @@ INT IoapicInit(VOID) {
     IoapicProcessOverrides();
     IoapicMaskAll();
 
-    KDriverRegister(KDriverGenerateStruct("IOAPIC", 0, TRUE, NULLPTR, NULLPTR));
     IoapicRegisterSysDevices();
 
     RETURN(SUCCESS);
 }
 
 INT IoapicRedirectIrq(UINT32 Gsi, UINT8 Vector, UINT32 ApicId, UINT32 Flags) {
+#ifdef CONFIG_IRQ_IOAPIC
+
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
 
     IoapicDevice *Ioapic = IoapicFindForGsiLocked(Gsi);
@@ -184,9 +184,12 @@ INT IoapicRedirectIrq(UINT32 Gsi, UINT8 Vector, UINT32 ApicId, UINT32 Flags) {
 
     SpinLockReleaseIrq(&GIoapicLock, F);
     RETURN(SUCCESS);
+
+#endif
 }
 
 INT IoapicUnredirectIrq(UINT32 Gsi) {
+#ifdef CONFIG_IRQ_IOAPIC
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
     IoapicDevice *Ioapic = IoapicFindForGsiLocked(Gsi);
     if (!Ioapic) { SpinLockReleaseIrq(&GIoapicLock, F); RETURN(NO_OBJECT); }
@@ -201,9 +204,11 @@ INT IoapicUnredirectIrq(UINT32 Gsi) {
 
     SpinLockReleaseIrq(&GIoapicLock, F);
     RETURN(SUCCESS);
+#endif
 }
 
 VOID IoapicMaskIrq(UINT32 Gsi) {
+#ifdef CONFIG_IRQ_IOAPIC
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
     IoapicDevice *Ioapic = IoapicFindForGsiLocked(Gsi);
     if (Ioapic) {
@@ -216,9 +221,11 @@ VOID IoapicMaskIrq(UINT32 Gsi) {
         }
     }
     SpinLockReleaseIrq(&GIoapicLock, F);
+#endif
 }
 
 VOID IoapicUnmaskIrq(UINT32 Gsi) {
+#ifdef CONFIG_IRQ_IOAPIC
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
     IoapicDevice *Ioapic = IoapicFindForGsiLocked(Gsi);
     if (Ioapic) {
@@ -231,9 +238,11 @@ VOID IoapicUnmaskIrq(UINT32 Gsi) {
         }
     }
     SpinLockReleaseIrq(&GIoapicLock, F);
+#endif
 }
 
 VOID IoapicMaskAll(VOID) {
+#ifdef CONFIG_IRQ_IOAPIC
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
     ListHead *Pos;
     ListForEach(Pos, &GIoapicList) {
@@ -246,9 +255,11 @@ VOID IoapicMaskAll(VOID) {
         }
     }
     SpinLockReleaseIrq(&GIoapicLock, F);
+#endif
 }
 
 VOID IoapicUnmaskAll(VOID) {
+#ifdef CONFIG_IRQ_IOAPIC
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
     ListHead *Pos;
     ListForEach(Pos, &GIoapicList) {
@@ -261,6 +272,7 @@ VOID IoapicUnmaskAll(VOID) {
         }
     }
     SpinLockReleaseIrq(&GIoapicLock, F);
+#endif
 }
 
 VOID IoapicEoi(UINT32 Gsi) {
@@ -269,6 +281,8 @@ VOID IoapicEoi(UINT32 Gsi) {
 }
 
 INT IoapicProcessOverrides(VOID) {
+#ifdef CONFIG_IRQ_IOAPIC
+
     Acpi *AcpiObj = AcpiGet();
     if (!AcpiObj) RETURN(NO_OBJECT);
 
@@ -296,10 +310,14 @@ INT IoapicProcessOverrides(VOID) {
 
     SpinLockReleaseIrq(&GIoapicLock, F);
     RETURN(SUCCESS);
+
+#endif
 }
 
 INT IoapicGetOverride(UINT32 Source, UINT32 *Gsi, UINT32 *Flags) {
     if (Source >= 256) RETURN(INCORRECT_VALUE);
+
+#ifdef CONFIG_IRQ_IOAPIC
 
     UINTPTR F = SpinLockAcquireIrq(&GIoapicLock);
 
@@ -316,6 +334,8 @@ INT IoapicGetOverride(UINT32 Source, UINT32 *Gsi, UINT32 *Flags) {
 
     SpinLockReleaseIrq(&GIoapicLock, F);
     RETURN(Rc);
+
+#endif
 }
 
 /* SysDevice — registration only at init, lock is not needed */
@@ -346,9 +366,7 @@ STATIC VOID IoapicRegisterOne(IoapicDevice *Ioapic, UINT32 Index,
     if (Ioapic->VirtAddr)
         SysDeviceSetPropHex(Dev, "virt_addr", (UINT64)(UINTPTR)Ioapic->VirtAddr);
 
-    KDriver *Drv = KDriverFindByName("IOAPIC");
-    if (Drv) SysDeviceBindDriver(Dev, Drv);
-    else     SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
 }
 
 UINT32 IoapicRegisterSysDevices(VOID) {

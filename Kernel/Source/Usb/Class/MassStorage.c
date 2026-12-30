@@ -10,7 +10,6 @@
 #include <SysDevice.h>
 #include <SpinLock.h>
 #include <Usb/Usb.h>
-#include <KDriver.h>
 #include <Return.h>
 
 /* ==========================================================================
@@ -116,7 +115,6 @@ typedef struct {
     BOOL          Disconnected;
     BotLun        Luns[BOT_MAX_LUNS];
     SysDevice    *SysDev;
-    KDriver      *Driver;
 } BotDev;
 
 STATIC BotDev  GBot[BOT_MAX_DEVICES];
@@ -507,7 +505,7 @@ STATIC INT BotDiskWrite(Disk *D, UINT64 Lba, UINT32 Count, CONST VOID *Buffer) {
 }
 
 STATIC INT BotDiskFlush(Disk *D) {
-    if (!D || !D->DriverData) return DEVICE_INVALID;
+    if (!D) return DEVICE_INVALID;
     BotLun *L = (BotLun *)D->DriverData;
     BotDev *B = BotDevFromDisk(D);
     if (!B || !L->Valid || !L->MediaPresent) return DEVICE_INVALID;
@@ -718,10 +716,6 @@ STATIC INT BotProbe(UsbDevice *Dev, UsbInterface *Intf) {
         }
     }
 
-    /* KDriver */
-    B->Driver = KDriverGenerateStruct("USB-MS", 1, TRUE, B, NULLPTR);
-    if (B->Driver) KDriverRegister(B->Driver);
-
     UsbLog("usb-ms: device %u bound (%u LUNs, %u disks)\n",
                  Dev->DevNum, B->MaxLun + 1, LunsOk);
     return SUCCESS;
@@ -765,7 +759,6 @@ STATIC VOID BotDisconnect(UsbDevice *Dev, UsbInterface *Intf) {
     }
 
     Intf->DriverPriv = NULLPTR;
-    Intf->Driver = NULLPTR;
 
     for (UINT32 I = 0; I < GBotCount; I++) {
         if (&GBot[I] == B) {

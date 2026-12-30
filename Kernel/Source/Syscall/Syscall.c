@@ -70,6 +70,12 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_SET_TID_ADDR,   (SyscallFunction)SysSetTidAddrHandler);
     SyscallRegister(SYS_FUTEX,          (SyscallFunction)SysFutexHandler);
     SyscallRegister(SYS_EXECVE,     (SyscallFunction)SysExecveHandler);
+    SyscallRegister(SYS_RT_SIGACTION,  (SyscallFunction)SysRtSigactionHandler);
+    SyscallRegister(SYS_RT_SIGPROCMASK,(SyscallFunction)SysRtSigprocmaskHandler);
+    SyscallRegister(SYS_RT_SIGRETURN,  (SyscallFunction)SysRtSigreturnHandler);
+    SyscallRegister(SYS_RT_SIGPENDING, (SyscallFunction)SysRtSigpendingHandler);
+    SyscallRegister(SYS_KILL,          (SyscallFunction)SysKillHandler);
+    SyscallRegister(SYS_PAUSE, (SyscallFunction)SysPauseHandler);
 
     /* Credentials */
     SyscallRegister(SYS_GETUID,  (SyscallFunction)SysGetUidHandler);
@@ -112,6 +118,15 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_2KOS_SMBIOS_MEM, (SyscallFunction)Sys2KosSmbiosMemHandler);
 
     SyscallRegister(SYS_2KOS_GDL, (SyscallFunction)Sys2KosGdlHandler);
+
+	SyscallRegister(SYS_SOCKET,     (SyscallFunction)SysSocketHandler);
+	SyscallRegister(SYS_SOCKETPAIR, (SyscallFunction)SysSocketpairHandler);
+	SyscallRegister(SYS_SENDTO,     (SyscallFunction)SysSendHandler);
+	SyscallRegister(SYS_RECVFROM,   (SyscallFunction)SysRecvHandler);
+	SyscallRegister(SYS_BIND,    (SyscallFunction)SysBindHandler);
+	SyscallRegister(SYS_LISTEN,  (SyscallFunction)SysListenHandler);
+	SyscallRegister(SYS_CONNECT, (SyscallFunction)SysConnectHandler);
+	SyscallRegister(SYS_ACCEPT,  (SyscallFunction)SysAcceptHandler);
 
     StdOutPrintf("syscall: %d handlers registered\n", GSyscallCount);
 }

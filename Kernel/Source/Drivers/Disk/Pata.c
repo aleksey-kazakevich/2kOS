@@ -9,7 +9,6 @@
 #include <Io/StdOut.h>
 #include <SysDevice.h>
 #include <SpinLock.h>
-#include <KDriver.h>
 #include <Hal/Irq.h>
 #include <Asm/Io.h>
 #include <Return.h>
@@ -1513,8 +1512,6 @@ INT PataInit(PataDrive *Drive, PataChannel Channel, UINT8 DriveNum) {
     }
     if (Rc != 0)
         return Rc;
-
-    KDriverRegister(KDriverGenerateStruct("PataDisk", DCL1, TRUE, NULLPTR, NULLPTR));
 
     if (Drive->TotalSectors > 0) {
         PataRegisterDisk(Drive, Channel, DriveNum);

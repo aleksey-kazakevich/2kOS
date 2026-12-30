@@ -1,6 +1,5 @@
 #pragma once
 
-#include <KDriver.h>
 #include <List.h>
 #include <Types.h>
 
@@ -81,7 +80,6 @@ typedef struct SysDevice {
     ListHead Children;          // list of children
     UINT32 ChildCount;
 
-    KDriver *Driver;            // linked driver
     VOID    *Private;           // private driver data
 
     // Resources
@@ -129,14 +127,6 @@ VOID SysDeviceWalkFrom(SysDevice *Root, SysDeviceVisitor Visitor, VOID *UserData
 VOID SysDeviceSetState(SysDevice *Dev, SysDeviceState State);
 CONST CHAR *SysDeviceStateToString(SysDeviceState State);
 CONST CHAR *SysDeviceTypeToString(SysDeviceType Type);
-
-// Link the driver. Returns SUCCESS if ok.
-INT SysDeviceBindDriver(SysDevice *Dev, KDriver *Driver);
-
-// Unlink the driver.
-INT SysDeviceUnbindDriver(SysDevice *Dev);
-
-KDriver *SysDeviceGetDriver(SysDevice *Dev);
 
 // Add a resource.
 INT SysDeviceAddResource(SysDevice *Dev, SysDeviceResType Type,

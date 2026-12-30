@@ -4,22 +4,21 @@
 
 // The frame that the processor saves on the stack when an exception occurs
 typedef struct {
-    // Stored registers (in PUSH order in stub assembly)
-    UINT64 R15;
-    UINT64 R14;
-    UINT64 R13;
-    UINT64 R12;
-    UINT64 R11;
-    UINT64 R10;
-    UINT64 R9;
-    UINT64 R8;
-    UINT64 RDI;
-    UINT64 RSI;
-    UINT64 RBP;
-    UINT64 RBX;
-    UINT64 RDX;
-    UINT64 RCX;
     UINT64 RAX;
+    UINT64 RCX;
+    UINT64 RDX;
+    UINT64 RBX;
+    UINT64 RBP;
+    UINT64 RSI;
+    UINT64 RDI;
+    UINT64 R8;
+    UINT64 R9;
+    UINT64 R10;
+    UINT64 R11;
+    UINT64 R12;
+    UINT64 R13;
+    UINT64 R14;
+    UINT64 R15;
     UINT64 ErrorCode;
     UINT64 RIP;
     UINT64 CS;

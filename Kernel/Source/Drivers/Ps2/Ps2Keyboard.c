@@ -7,7 +7,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Hal/Irq.h>
 #include <Asm/Io.h>
 #include <Return.h>
@@ -186,7 +185,6 @@ typedef struct {
     KeyboardLayout Layout;
     UINT64 EventCount;
     UINT64 ErrorCount;
-    KDriver *Driver;
     UINT32 Gsi;
     struct {
         KeyboardCallback Callback;
@@ -558,9 +556,7 @@ INT Ps2KeyboardDispatchEvents(VOID) {
     RETURN(Count);
 }
 
-STATIC VOID Ps2KeyboardShutdown(KDriver *Driver) {
-    (VOID)Driver;
-    
+STATIC VOID Ps2KeyboardShutdown(VOID) {
     if (GPs2.Enabled) {
         Ps2KeyboardDisable();
         GPs2.Enabled = FALSE;
@@ -775,12 +771,6 @@ INT Ps2KeyboardInit(VOID) {
     GPs2.Enabled = TRUE;
     GPs2.Initialized = TRUE;
     
-    // Register driver
-    GPs2.Driver = KDriverGenerateStruct("PS2Keyboard", 0, TRUE, &GPs2, Ps2KeyboardShutdown);
-    if (GPs2.Driver) {
-        KDriverRegister(GPs2.Driver);
-    }
-    
     // Setting up IRQ
     Result = HalIrqResolve(1, &Gsi, &Flags);
     if (IsError(Result).IsError) {
@@ -845,13 +835,7 @@ SysDevice *Ps2KeyboardRegisterSysDevice(VOID) {
     SysDeviceSetPropU64(Dev, "event_count", GPs2.EventCount);
     SysDeviceSetPropU64(Dev, "error_count", GPs2.ErrorCount);
 
-    // Linking to KDriver
-
-    if (GPs2.Driver) {
-        SysDeviceBindDriver(Dev, GPs2.Driver);
-    } else {
-        SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
-    }
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
 
     StdOutPrintf("ps2kbd: registered KEYBOARD in SysDevice\n");
 

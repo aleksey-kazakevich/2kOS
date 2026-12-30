@@ -8,7 +8,6 @@
 #include <Mem/Paging.h>
 #include <Asm/Mmio.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Return.h>
 
 #define HPET_FS_PER_SEC         1000000000000000ULL
@@ -20,7 +19,6 @@ STATIC struct {
     UINT64 PeriodFs;
     BOOL Is64Bit;
     BOOL Available;
-    KDriver *Driver;
 } GHpet = {0};
 
 STATIC VOLATILE UINT64 *HpetReg64(UINT32 Offset) {
@@ -111,13 +109,6 @@ INT HpetInit(VOID) {
     }
 
     GHpet.Available = TRUE;
-
-    if (!GHpet.Driver) {
-        GHpet.Driver = KDriverGenerateStruct("HPET", DCL1, TRUE, NULLPTR, NULLPTR);
-        if (GHpet.Driver) {
-            KDriverRegister(GHpet.Driver);
-        }
-    }
 
     HpetRegisterSysDevice();
 
@@ -307,13 +298,7 @@ SysDevice *HpetRegisterSysDevice(VOID) {
                             1000000000ULL / GHpet.FrequencyHz);
     }
 
-    // Linking to KDriver
-
-    if (GHpet.Driver) {
-        SysDeviceBindDriver(Dev, GHpet.Driver);
-    } else {
-        SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
-    }
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
 
     return Dev;
 }

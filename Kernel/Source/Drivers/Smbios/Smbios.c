@@ -6,7 +6,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Lib/StdIo.h>
-#include <KDriver.h>
 #include <Return.h>
 
 /* ============================================================================
@@ -486,8 +485,7 @@ done:
                  GInfo.BoardVendor[0] ? GInfo.BoardVendor : "?",
                  GInfo.BoardName[0] ? GInfo.BoardName : "?");
 
-    /* Register KDriver + SysDevice */
-    KDriverRegister(KDriverGenerateStruct("SMBIOS", DCL2, TRUE, &GInfo, NULLPTR));
+    /* Register SysDevice */
     SmbiosGetSysDevice();
 
     RETURN(SUCCESS);
@@ -644,9 +642,7 @@ SysDevice *SmbiosGetSysDevice(VOID) {
     if (GInfo.ChassisType[0])
         SysDeviceSetProp(GSysDev, "chassis_type", GInfo.ChassisType);
 
-    KDriver *Drv = KDriverFindByName("SMBIOS");
-    if (Drv) SysDeviceBindDriver(GSysDev, Drv);
-    else     SysDeviceSetState(GSysDev, SYSDEV_STATE_ENABLED);
+    SysDeviceSetState(GSysDev, SYSDEV_STATE_ENABLED);
 
     return GSysDev;
 }

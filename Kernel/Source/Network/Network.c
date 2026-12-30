@@ -8,6 +8,7 @@
 #include <Network/IpV4.h>
 #include <Network/Dhcp.h>
 #include <Network/ICmp.h>
+#include <Network/Unix.h>
 #include <Network/Arp.h>
 #include <Network/Udp.h>
 #include <Network/Tcp.h>
@@ -353,7 +354,12 @@ INT NetworkInit(VOID) {
     TcpInit();
     DnsInit();
     DhcpSubsystemInit();
+#ifdef CONFIG_NET_SOCKET
+    UnixInit();                     /* FIX: реестр AF_UNIX не инициализировался */
+#endif
+#ifdef CONFIG_NET_LOOPBACK
     LoopbackInit();
+#endif
 
     TimerSubscribe(&GNetTickSub);
 
@@ -363,7 +369,11 @@ INT NetworkInit(VOID) {
 }
 
 INT NetworkLateInit(VOID) {
+#ifdef CONFIG_NET_E1000
     E1000Init();
+#endif
+#ifdef CONFIG_NET_RTL8139
     Rtl8139Init();
+#endif
     return SUCCESS;
 }

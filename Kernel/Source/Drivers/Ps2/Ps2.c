@@ -5,7 +5,6 @@
 #include <Io/StdErr.h>
 #include <Interrupt.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Asm/Io.h>
 #include <Return.h>
 
@@ -375,9 +374,6 @@ INT Ps2Init(VOID) {
     }
     Ps2WriteWithCommand(PS2_CMD_WRITE_CONFIG, FinalConfig);
     
-    // Register driver
-    KDriverRegister(KDriverGenerateStruct("PS/2", 0, TRUE, &GPs2Controller, NULLPTR));
-    
     GPs2Controller.Initialized = TRUE;
     
     StdOutPrintf("ps2: initialization complete\n");
@@ -480,13 +476,6 @@ SysDevice *Ps2RegisterSysDevice(VOID) {
                         GPs2Controller.Port2.Present ? 1 : 0);
 
     SysDeviceSetState(GPs2SysRoot, SYSDEV_STATE_ENABLED);
-
-    // Linking to KDriver
-
-    KDriver *Drv = KDriverFindByName("PS/2");
-    if (Drv) {
-        SysDeviceBindDriver(GPs2SysRoot, Drv);
-    }
 
     return GPs2SysRoot;
 }

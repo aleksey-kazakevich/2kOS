@@ -1,4 +1,4 @@
- #include <MainIncs.h>
+#include <MainIncs.h>
 
 EXTERN(UINTPTR, __stack_chk_guard);
 EXTERN(VOID, KsysChkStart(VOID));
@@ -6,6 +6,8 @@ EXTERN(VOID, KsysChkStart(VOID));
 BOOL SimdAvailable = FALSE;
 BOOL AvxAvailable = FALSE;
 BOOL Avx2Available = FALSE;
+
+extern INT VrfVerify(VOID);
 
 VOID MemoryInit(VOID) {
     LowMemInit();
@@ -25,7 +27,6 @@ VOID InitStackProtector(VOID) {
     Seed ^= (Seed >> 7);
     Seed ^= (Seed << 17);
     if (Seed == 0) Seed = 0xDEADC0DEBAADF00DULL;
-
     __stack_chk_guard = Seed;
 }
 
@@ -48,19 +49,28 @@ VOID InitCmds(VOID) {
 
 VOID InitFs(VOID) {
     VfsInit();
+#ifdef CONFIG_FS_EXFAT
     ExfatInit();
+#endif
+#ifdef CONFIG_FS_FAT32
     Fat32Init();
+#endif
+#ifdef CONFIG_FS_ISO9660
     Iso9660Init();
+#endif
 }
 
 VOID CheckBootFlags(VOID) {
     if (CmdLineIsFlagSet("quiet") || CmdLineIsFlagSet("QUIET")) {
-        GdlDrawString(GdlLayerOf(0), "System in boot process. Please wait.", 0, 0, RGB_WHITE, RGB_BLACK);
+        GdlDrawString(GdlLayerOf(0),
+            "System in boot process. Please wait.", 0, 0, RGB_WHITE, RGB_BLACK);
     } else {
         BaseconSetEnabled(TRUE);
     }
-    if (!CmdLineIsFlagSet("nocom") || !CmdLineIsFlagSet("NOCOM")) {
+    if (!CmdLineIsFlagSet("nocom") && !CmdLineIsFlagSet("NOCOM")) {
+#ifdef CONFIG_COM
         ComInitAll();
+#endif
     }
 }
 
@@ -82,24 +92,24 @@ STATIC VOID EnsureRootFallback(VOID) {
         StdOutPrintf("root: already mounted, fallback not needed\n");
         return;
     }
-
     StdOutPrintf("root: no root volume\n");
     EnvSetPath("");
 }
 
 STATIC VOID CryptoInit(VOID) {
+#ifdef CONFIG_CRYPTO_RNG
     RngInit();
-
+#endif
+#ifdef CONFIG_CRYPTO_SHA256
     CryptoSelfTest();
+#endif
 }
 
 STATIC VOID DetectCpuFeatures(VOID) {
     UINT32 Eax, Ebx, Ecx, Edx;
-    
     Cpuid(1, &Eax, &Ebx, &Ecx, &Edx);
-    SimdAvailable = (Edx & (1 << 23)) != 0;  // SSE
-    SimdAvailable |= (Edx & (1 << 25)) != 0; // SSE2
-    
+    SimdAvailable = (Edx & (1 << 23)) != 0;
+    SimdAvailable |= (Edx & (1 << 25)) != 0;
     if (Ecx & (1 << 28)) {
         AvxAvailable = TRUE;
         Cpuid(7, &Eax, &Ebx, &Ecx, &Edx);
@@ -116,7 +126,6 @@ STATIC VOID NormalizeCwd(VOID) {
         VfsUpdateCurrentPath();
         return;
     }
-
     CHAR TmpPath[PATH_MAX];
     if (VfsBuildPath(VfsCurrentDir, TmpPath, sizeof(TmpPath)) != SUCCESS) {
         VfsInode *Old = VfsCurrentDir;
@@ -126,7 +135,6 @@ STATIC VOID NormalizeCwd(VOID) {
         VfsUpdateCurrentPath();
         return;
     }
-
     if (StrnCmp(TmpPath, "MOD::/", 6) == 0) return;
 
     Disk *D = DiskMgrGetFirst();
@@ -146,7 +154,6 @@ STATIC VOID NormalizeCwd(VOID) {
         }
         D = DiskMgrGetNext(D);
     }
-
     VfsInode *Old = VfsCurrentDir;
     VfsCurrentDir = VfsRootInode;
     VfsInodeRef(VfsCurrentDir);
@@ -156,7 +163,7 @@ STATIC VOID NormalizeCwd(VOID) {
 
 STATIC VOID UsbPollTask(VOID) {
     for (;;) {
-        TimerSleep(100); 
+        TimerSleep(100);
         UsbHubPollAll();
     }
     TaskExit(0);
@@ -181,95 +188,157 @@ VOID InitUsb(VOID) {
         return;
     }
     UsbHubInit();
+#ifdef CONFIG_USB_XHCI
     if (XhciInit() != SUCCESS) {
         StdWarnPrintf("no xHCI controllers found\n");
     }
+#endif
+#ifdef CONFIG_USB_UHCI
     if (UhciInit() != SUCCESS) {
         StdWarnPrintf("no UHCI controllers found\n");
     }
+#endif
+#ifdef CONFIG_USB_HID_MOUSE
     UsbHidMouseInit();
+#endif
+#ifdef CONFIG_USB_MASS_STORAGE
     UsbMassStorageInit();
+#endif
     TaskCreate(UsbPollTask, KSTACK_SIZE, "usb-poll");
+#ifdef CONFIG_USB_HID_MOUSE
     TaskCreate(UsbHidPollTask, KSTACK_SIZE, "usb-hid-poll");
+#endif
     StdOutPrintf("done\n");
 }
 
 VOID InitEcs(VOID) {
+#ifdef CONFIG_EC_IT8518
     It8518EcRegister();
+#endif
 }
 
 VOID KMain(VOID) {
     UINT64 Cr4 = ReadCr4();
     Cr4 |= (1ULL << 9) | (1ULL << 10);
     WriteCr4(Cr4);
+
     InitStackProtector();
     DetectCpuFeatures();
     HypervisorDetect();
-    KDriverInit();
     MemoryInit();
     SysDeviceInit();
     SysDeviceCreateRoot("SYSROOT");
+
+#ifdef CONFIG_FRAMEBUFFER
     InitFramebuffer();
+#endif
+
+#ifdef CONFIG_SECURITY_VRF
+    if (VrfVerify() != 0) {
+        for (;;) Halt();
+    }
+    StdOutPrintf("2kvrf: kernel integrity verified\n");
+#endif
+
     Framebuffer *FB = FramebufferGet();
     if (FB) {
         BaseconInit(FB);
         BaseconClear();
         BaseconSetEnabled(FALSE);
     }
+
     KObjInit();
     StdIoInit();
     KObjInitNull();
     KObjInitZero();
+
+#ifdef CONFIG_GDL
     GdlInit();
+#endif
+
     CmdLineInit();
     CmdLineSet(LimineGetCmdLine());
     CheckBootFlags();
+
     BOOL LoadedInUefi = IsUefi();
     StdOutPrintf("booted via limine:%s\n", LoadedInUefi ? "uefi" : "bios");
+
     InitIdt();
     if (InitAcpiAndApic() != SUCCESS) Fatal("failed to initialize apic and acpi");
+
+#ifdef CONFIG_CPU_DETECTION
     CpuRegisterAllBackends();
     CpuInit();
+#endif
+
     InitTimer();
     SmpInit();
     SchedulerInit();
     SyscallInit();
     PCacheInit();
     PowerInit();
+
+#ifdef CONFIG_PCI
     PciInit();
+#endif
     LocalInterruptsEnable();
+
+#ifdef CONFIG_GDL
     if (GdlInitGpus() != SUCCESS) {
         Fatal("no usable gpu");
     }
+#endif
+
     BootScreenInit();
     CryptoInit();
+
     DiskMgrInit();
     DiskMgrInitDisks();
     InitFs();
     EnvInit();
+
     Ps2Init();
+#ifdef CONFIG_PS2_KEYBOARD
     Ps2KeyboardInit();
+#endif
+#ifdef CONFIG_PS2_MOUSE
     Ps2MouseInit();
+#endif
     MouseCursorInit();
     KObjInitMouse();
     KObjInitKeyboard();
+
     BaseconStartConsoleThread();
     ConsoleSelectionInit();
+
     ChipsetInit();
+
+#ifdef CONFIG_SMBIOS
     SmbiosInit();
+#endif
+
     InitEcs();
+#ifdef CONFIG_EC_ABSTRACTION
     EcInit();
+#endif
+
+#ifdef CONFIG_AUDIO_AC97
     Ac97Init();
+#endif
+#ifdef CONFIG_AUDIO_HDA
     HdaInit();
+#endif
     AudioInit();
+
     InitUsb();
+
     DiskCfgInit();
     EnsureRootFallback();
     NormalizeCwd();
+
     if (!CmdLineIsFlagSet("noroot") && !CmdLineIsFlagSet("NOROOT")) {
         CHAR RootName[DRIVE_NAME_MAX];
         if (VfsCurrentDir == VfsRootInode) {
-            /* 1. Prefer a volume marked is_root. */
             Disk *D = DiskMgrGetFirst();
             BOOL Found = FALSE;
             while (D && !Found) {
@@ -294,8 +363,6 @@ VOID KMain(VOID) {
                 }
                 D = DiskMgrGetNext(D);
             }
-
-            /* 2. Fallback: MOD (RAM disk with Limine modules). */
             if (!Found) {
                 CHAR Probe[] = "MOD::/";
                 VfsInode *Tmp = NULLPTR;
@@ -305,7 +372,6 @@ VOID KMain(VOID) {
                     Found = TRUE;
                 }
             }
-
             if (Found) {
                 VfsCd(&VfsCurrentDir, RootName);
                 StdOutPrintf("root: CWD -> %s\n", RootName);
@@ -314,12 +380,20 @@ VOID KMain(VOID) {
             }
         }
     }
+
     EnvLoadRoot();
+
+#ifdef CONFIG_SECURITY_LOGINCONF
     LoginConfLoad();
+#endif
+
     UserInit();
     UserLoadFromRoot();
     SudoersLoad();
+
     CmdInit();
+
+#ifdef CONFIG_SECURITY_INTEGRITY
     IntegrityInit();
     if (IntegrityIsReady()) {
         if (IntegritySelfTest() != SUCCESS) {
@@ -330,30 +404,40 @@ VOID KMain(VOID) {
     } else {
         StdWarnPrintf("integrity: no hash data — ksyschk disabled\n");
     }
+#endif
+
     BaseconSetInputCallback(CmdBaseconHandler, NULLPTR);
     InitCmds();
-    NetworkInit();          /* Ethernet, ARP, IPv4, ICMP, UDP, TCP, DNS, DHCP, Loopback */
-    NetworkLateInit();      /* E1000Init(), Rtl8139Init() — needs PCI, drives NIC hardware */
+
+#ifdef CONFIG_NET_CORE
+    NetworkInit();
+    NetworkLateInit();
     DhcpStartOnAllInterfaces(NULLPTR);
+#endif
+
     BaseconSetPromptFixed(TRUE);
+
     {
-    	VfsInode *ShadowProbe = NULLPTR;
-    	if (VfsRootInode &&
+        VfsInode *ShadowProbe = NULLPTR;
+        if (VfsRootInode &&
             VfsWalk(VfsRootInode, SHADOW_FILE, &ShadowProbe) != SUCCESS) {
             StdWarnPrintf("security: %s not found - nobody can log in\n",
-                      SHADOW_FILE);
+                          SHADOW_FILE);
             StdWarnPrintf("security: run 'user setuproot' from a root shell "
-                      "or mount a root volume with /etc/shadow\n");
-    	} else if (ShadowProbe) {
+                          "or mount a root volume with /etc/shadow\n");
+        } else if (ShadowProbe) {
             VfsInodeUnref(ShadowProbe);
-    	}
+        }
     }
-    
+
     extern BOOL BaseconEnabled;
     extern Task *GConsoleOutTask;
     BootScreenShutdown();
     BaseconSetEnabled(TRUE);
+
+#ifdef CONFIG_SECURITY_SESSION
     SessionStart();
-    
+#endif
+
     for (;;) Halt();
 }

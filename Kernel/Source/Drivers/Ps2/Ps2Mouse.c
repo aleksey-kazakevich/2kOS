@@ -6,7 +6,6 @@
 #include <Io/StdOut.h>
 #include <Io/StdErr.h>
 #include <Asm/Cpu.h>
-#include <KDriver.h>
 #include <Hal/Irq.h>
 #include <Asm/Io.h>
 #include <Return.h>
@@ -605,12 +604,6 @@ INT Ps2MouseInit(VOID) {
     GMouse.State = PS2_MOUSE_STATE_ACTIVATED;
     GMouse.Initialized = TRUE;
     
-    // Registering the driver
-    GMouse.Driver = KDriverGenerateStruct("PS2Mouse", 0, TRUE, &GMouse, NULLPTR);
-    if (GMouse.Driver) {
-        KDriverRegister(GMouse.Driver);
-    }
-    
     // ====== IRQ setup ======
     Result = HalIrqResolve(12, &Gsi, &Flags);
     if (IsError(Result).IsError) {
@@ -784,13 +777,7 @@ SysDevice *Ps2MouseRegisterSysDevice(VOID) {
                         (GMouse.MouseState.RightButton  ? 2 : 0) |
                         (GMouse.MouseState.MiddleButton ? 4 : 0));
 
-    // Linking to KDriver
-
-    if (GMouse.Driver) {
-        SysDeviceBindDriver(Dev, GMouse.Driver);
-    } else {
-        SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
-    }
+    SysDeviceSetState(Dev, SYSDEV_STATE_ENABLED);
 
     return Dev;
 }

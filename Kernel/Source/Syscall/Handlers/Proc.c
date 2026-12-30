@@ -1,4 +1,5 @@
 #include <Syscall/Internal.h>
+#include <Network/Socket.h>
 #include <Mem/Allocator.h>
 #include <Mem/PhysAlloc.h>
 #include <Mem/Paging.h>
@@ -116,24 +117,24 @@ INT CloneProcessDeep(Task *Parent) {
     if (!Parent || !Parent->IsUser) return -EPERM;
 
     PerCpu *Self = GetPerCpu();
-    TaskFrame *SyscallFrame = Self ? Self->SyscallFrame : NULLPTR;
+    if (!Self || !Self->SyscallFrame) return -EPERM;
+    InterruptFrame Snap;
+    UINTPTR Fi = SaveFlags();
+    LocalInterruptsDisable();
+    Snap = *(InterruptFrame *)Self->SyscallFrame;
+    RestoreFlags(Fi);
 
     UINT64 *ChildRoot = PagingCreateUserAddressSpace();
     if (!ChildRoot) return -ENOMEM;
-
     INT Rc = PagingCloneUserDeep(Parent->PageTable, ChildRoot);
     if (Rc != SUCCESS) {
         PagingDestroyUserAddressSpace(ChildRoot);
-        return Rc;
+        return (Rc == NO_MEMORY) ? -ENOMEM : -EIO;
     }
 
     Task *Child = (Task *)MemoryAllocateAligned(sizeof(Task), 16);
-    if (!Child) {
-        PagingDestroyUserAddressSpace(ChildRoot);
-        return -ENOMEM;
-    }
+    if (!Child) { PagingDestroyUserAddressSpace(ChildRoot); return -ENOMEM; }
     MemSet(Child, 0, sizeof(Task));
-
     MemCpy(Child->FpuState, Parent->FpuState, sizeof(Child->FpuState));
 
     USIZE KSize = 0;
@@ -154,80 +155,86 @@ INT CloneProcessDeep(Task *Parent) {
     Child->FsBase = Parent->FsBase;
     StrnCpy(Child->Name, Parent->Name, sizeof(Child->Name) - 1);
 
-    Child->Uid = Parent->Uid; Child->Gid = Parent->Gid;
+    Child->Uid = Parent->Uid;   Child->Gid  = Parent->Gid;
     Child->Euid = Parent->Euid; Child->Egid = Parent->Egid;
     Child->Suid = Parent->Suid; Child->Sgid = Parent->Sgid;
     Child->GroupCount = Parent->GroupCount;
-    for (UINT32 I = 0; I < Parent->GroupCount && I < USER_MAX_GROUPS_PER_TASK; I++) {
+    for (UINT32 I = 0; I < Parent->GroupCount && I < USER_MAX_GROUPS_PER_TASK; I++)
         Child->Groups[I] = Parent->Groups[I];
-    }
 
     Child->Nice = Parent->Nice;
     Child->Weight = Parent->Weight;
     Child->Vruntime = Parent->Vruntime;
     Child->CpuAffinity = Parent->CpuAffinity;
 
-    if (Parent->StdoutObj) { Child->StdoutObj = Parent->StdoutObj; KObjRef(Child->StdoutObj); }
-    if (Parent->StderrObj) { Child->StderrObj = Parent->StderrObj; KObjRef(Child->StderrObj); }
+    if (Parent->StdoutObj)  { Child->StdoutObj  = Parent->StdoutObj;  KObjRef(Child->StdoutObj); }
+    if (Parent->StderrObj)  { Child->StderrObj  = Parent->StderrObj;  KObjRef(Child->StderrObj); }
     if (Parent->StdwarnObj) { Child->StdwarnObj = Parent->StdwarnObj; KObjRef(Child->StdwarnObj); }
-    if (Parent->StdinObj) { Child->StdinObj = Parent->StdinObj; KObjRef(Child->StdinObj); }
+    if (Parent->StdinObj)   { Child->StdinObj   = Parent->StdinObj;   KObjRef(Child->StdinObj); }
+
+    Child->Cwd = Parent->Cwd;
+    if (Child->Cwd) VfsInodeRef(Child->Cwd);
+
+    SignalInitTask(Child);
 
     FdTableInit(&Child->Fds);
     for (UINT32 I = 0; I < FD_MAX; I++) {
         FdEntry *E = FdGet(&Parent->Fds, I);
-        if (!E || E->Kind == FD_KIND_FREE) continue;
-        
-        if (E->Kind == FD_KIND_VFS) {
-            if (E->File) VfsInodeRef(E->File->FInode);
+        if (!E) continue;
+        FdEntry *NE = &Child->Fds.Entries[I];
+        NE->Kind = E->Kind;
+        NE->Flags = E->Flags;
+        NE->Offset = E->Offset;
+        NE->RefCount = 1;
+        switch (E->Kind) {
+        case FD_KIND_VFS: {
             VfsFile *NF = (VfsFile *)MemoryAllocate(sizeof(VfsFile));
-            if (!NF) { if (E->File) VfsInodeUnref(E->File->FInode); continue; }
+            if (!NF) { NE->Kind = FD_KIND_FREE; continue; }
             *NF = *E->File;
-            NF->FPos = E->File->FPos;
-            INT Rc2 = FdInstallVfs(&Child->Fds, NF, E->Flags);
-            if (Rc2 < 0) VfsClose(NF);
-        } 
-        else if (E->Kind == FD_KIND_KOBJ) {
-            KObjRef(E->Obj);
-            INT Rc2 = FdInstallKObj(&Child->Fds, E->Obj, E->Flags);
-            if (Rc2 < 0) KObjUnref(E->Obj);
-        } 
-        else if (E->Kind == FD_KIND_PIPE) {
-            if (E->PipeEnd) {
-                PipeEnd *NewEnd = PipeEndCreate(E->PipeEnd->P, E->PipeEnd->IsReader);
-                if (NewEnd) {
-                    INT Rc2 = FdInstallPipeEnd(&Child->Fds, NewEnd, E->Flags);
-                    if (Rc2 < 0) PipeEndDestroy(NewEnd);
-                }
-            }
+            VfsInodeRef(NF->FInode);
+            NE->File = NF;
+            break;
         }
-    }
-
-    if (!SyscallFrame) {
-        COMLOG("[FORK] ERROR: SyscallFrame is NULL for PID %d", Parent->Pid);
-        FreeKernelStack(KStack, KSize);
-        MemoryFreeAligned(Child);
-        PagingDestroyUserAddressSpace(ChildRoot);
-        return -EFAULT;
+        case FD_KIND_KOBJ:
+            KObjRef(E->Obj);
+            NE->Obj = E->Obj;
+            break;
+        case FD_KIND_PIPE: {
+            PipeEnd *PE = PipeEndCreate(E->PipeEnd->P, E->PipeEnd->IsReader);
+            if (!PE) { NE->Kind = FD_KIND_FREE; continue; }
+            NE->PipeEnd = PE;
+            break;
+        }
+        case FD_KIND_SOCKET:
+            SocketRef(E->Sock);
+            NE->Sock = E->Sock;
+            break;
+        default:
+            NE->Kind = FD_KIND_FREE;
+            continue;
+        }
+        Child->Fds.Count++;
     }
 
     UINT64 CTop = ((UINT64)KStack + KSize) & ~0xFULL;
-    #define SYSCALL_FRAME_RESERVE 256
-    UINT64 *Dst = (UINT64 *)(CTop - SYSCALL_FRAME_RESERVE - sizeof(TaskFrame));
-    CONST UINT64 *Src = (CONST UINT64 *)SyscallFrame;
-
-    for (UINT32 I = 0; I < 20; I++) {
-        Dst[I] = Src[I];
-    }
-    
-    Dst[0] = 0;  /* Child Rax = 0 */
-
-    Child->Regs = (TaskFrame *)Dst;
+#define SYSCALL_FRAME_RESERVE 256
+    TaskFrame *T = (TaskFrame *)(CTop - SYSCALL_FRAME_RESERVE - sizeof(TaskFrame));
+    T->Rax = 0;
+    T->Rcx = Snap.RCX;  T->Rdx = Snap.RDX;  T->Rbx = Snap.RBX;
+    T->Rbp = Snap.RBP;  T->Rsi = Snap.RSI;  T->Rdi = Snap.RDI;
+    T->R8  = Snap.R8;   T->R9  = Snap.R9;   T->R10 = Snap.R10;
+    T->R11 = Snap.R11;  T->R12 = Snap.R12;  T->R13 = Snap.R13;
+    T->R14 = Snap.R14;  T->R15 = Snap.R15;
+    T->Rip    = Snap.RIP;
+    T->Cs     = Snap.CS;
+    T->Rflags = Snap.RFLAGS;
+    T->Rsp    = Snap.RSP;
+    T->Ss     = Snap.SS;
+    Child->Regs = T;
 
     Child->ChildNext = Parent->ChildList;
     Child->ChildPrev = NULLPTR;
-    if (Parent->ChildList) {
-    	Parent->ChildList->ChildPrev = Child;
-    }
+    if (Parent->ChildList) Parent->ChildList->ChildPrev = Child;
     Parent->ChildList = Child;
 
     UINTPTR F = SpinLockAcquireIrq(&GSchedLock);
@@ -488,4 +495,24 @@ UINT64 SysExecveHandler(UINT64 PathPtr, UINT64 ArgvPtr, UINT64 EnvPtr) {
 
     /* execve never returns on success */
     return 0;
+}
+
+UINT64 SysPauseHandler(VOID) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+
+    /*
+     * Block until a signal wakes us up.
+     *
+     * SignalSendToTask() calls TaskWakeup() which sets
+     * Cur->State = TASK_READY and puts us back on the runqueue.
+     * When the scheduler picks us up again, TaskBlock() returns,
+     * we return -EINTR to userspace, and SignalCheckAndDeliver
+     * (in SyscallHandler.asm) delivers the pending signal before
+     * we actually resume user code.
+     */
+    Cur->State = TASK_BLOCKED;
+    TaskBlock();
+
+    return SYSCALL_ERR(EINTR);
 }
