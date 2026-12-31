@@ -21,6 +21,8 @@
 #define SYS_SETSOCKOPT   54
 #define SYS_GETSOCKOPT   55
 
+#define SOCKET_LOCAL_ADDR_MAX 128
+
 /* Socket domains */
 typedef enum {
     AF_UNSPEC = 0,
@@ -55,6 +57,7 @@ typedef struct SocketOps {
     INT  (*Connect)(struct Socket *S, CONST VOID *Addr, USIZE AddrLen);
     INT  (*Accept)(struct Socket *S, struct Socket **Out);
     VOID (*Close)(struct Socket *S);
+    INT  (*GetSockName)(struct Socket *S, VOID *Addr, USIZE *AddrLen);
     BOOL (*PollRead)(struct Socket *S);
     BOOL (*PollWrite)(struct Socket *S);
 } SocketOps;
@@ -63,15 +66,25 @@ typedef struct Socket {
     SocketDomain  Domain;
     SocketType    Type;
     INT           State;
-    INT           Backlog;       /* Max pending */
+    INT           Backlog;
     SocketOps    *Ops;
     VOID         *Priv;
     VOLATILE UINT32 RefCount;
     SpinLock      Lock;
-    ListHead      Waiters;       /* for accept blocking */
-    ListHead      Pending;       /* Queue of established connections (listen sockets only) */
-    UINT32        PendingCount; 
+    ListHead      Waiters;
+    ListHead      Pending;
+    UINT32        PendingCount;
+    UINT8         LocalAddr[SOCKET_LOCAL_ADDR_MAX];
+    UINT32        LocalAddrLen;
+    ListHead      InetNode;
 } Socket;
+
+struct sockaddr_in {
+    UINT16 sin_family;
+    UINT16 sin_port;
+    UINT32 sin_addr;
+    UINT8  sin_zero[8];
+};
 
 /* Core lifecycle */
 Socket *SocketCreate(SocketDomain Dom, SocketType Type);
@@ -80,6 +93,7 @@ VOID    SocketUnref(Socket *S);
 INT     SocketSend(Socket *S, CONST VOID *Buf, USIZE Len, USIZE *Written);
 INT     SocketRecv(Socket *S, VOID *Buf, USIZE Len, USIZE *Read);
 VOID    SocketClose(Socket *S);
+INT     SocketGetSockName(Socket *S, VOID *Addr, USIZE *AddrLen);
 
 /* Install into fd table */
 INT FdInstallSocket(FdTable *T, Socket *S, UINT32 Flags);

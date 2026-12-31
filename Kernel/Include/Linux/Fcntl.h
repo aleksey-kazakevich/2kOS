@@ -41,5 +41,26 @@
 #define AT_NO_AUTOMOUNT     0x800
 #define AT_EMPTY_PATH       0x1000
 
+#define F_GETFL 3
+#define F_SETFL 4
+
+#define POLLIN      0x0001
+#define POLLPRI     0x0002
+#define POLLOUT     0x0004
+#define POLLERR     0x0008
+#define POLLHUP     0x0010
+#define POLLNVAL    0x0020
+
+#define EPOLL_CTL_ADD 1
+#define EPOLL_CTL_DEL 2
+#define EPOLL_CTL_MOD 3
+
+#define EPOLLIN       0x0001
+#define EPOLLPRI      0x0002
+#define EPOLLOUT      0x0004
+#define EPOLLERR      0x0008
+#define EPOLLHUP      0x0010
+#define EPOLLET       (1 << 31)  // Edge-triggered
+
 /* Maximum number of symlinks to follow in one path resolution. */
 #define MAXSYMLINKS         40

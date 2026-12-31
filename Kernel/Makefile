@@ -18,7 +18,7 @@ endif
 
 -include $(KCONFIG_MK)
 
-BASE_CFLAGS := -ggdb3 -gstrict-dwarf -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP -include Include/AutoConfig.h
+BASE_CFLAGS := -ggdb3 -gstrict-dwarf -mcmodel=kernel -m64 -fno-merge-constants -fno-ident -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -ffunction-sections -fdata-sections -IInclude -Os -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-avx -mgeneral-regs-only -fno-pie -fno-allow-store-data-races -fno-delete-null-pointer-checks -fno-optimize-sibling-calls -fno-common -fno-strict-aliasing -Wno-address-of-packed-member -Wno-unused-parameter -fno-asynchronous-unwind-tables -freorder-blocks-algorithm=stc -mindirect-branch=thunk-extern -fpartial-inlining -MMD -MP -include Include/AutoConfig.h
 DEBUG_CFLAGS := -m64 -ggdb3 -gstrict-dwarf -O0 -DDEBUG -fno-lto -fno-omit-frame-pointer -fno-stack-protector -MMD -MP
 
 LDFLAGS := -m elf_x86_64 -nostdlib -static -T Link.ld --gc-sections --emit-relocs --no-eh-frame-hdr -z max-page-size=0x1000 -z common-page-size=0x1000 -Map=Bin/kernel.map
@@ -43,6 +43,9 @@ endif
 ASM_OBJS := $(patsubst ./%.asm,Bin/%.asm.o,$(SRCS_ASM))
 C_OBJS   := $(patsubst ./%.c,Bin/%.c.o,$(SRCS_C))
 S_OBJS   := $(patsubst ./%.S,Bin/%.S.o,$(SRCS_S))
+
+SIMD_OBJS := Bin/Source/Lib/String.c.o Bin/Source/Lib/StdIo.c.o Bin/Source/Gui/BootScreen.c.o Bin/Source/Cmd/DiskMgr.c.o
+$(SIMD_OBJS): BASE_CFLAGS := $(filter-out -mno-sse -mno-sse2 -mno-mmx -mno-avx -mgeneral-regs-only,$(BASE_CFLAGS))
 
 ifdef CONFIG_SRCS
   CONFIG_C_OBJS   := $(filter %.c,$(CONFIG_SRCS))
@@ -137,6 +140,8 @@ endef
 Bin/%.asm.o: %.asm
 	$(call create_dir)
 	$(AS) $(ASMFLAGS) $< -o $@
+
+Bin/Source/Lib/String.c.o: BASE_CFLAGS := $(filter-out -mno-sse -mno-sse2 -mno-mmx -mno-avx -mgeneral-regs-only,$(BASE_CFLAGS))
 
 Bin/%.c.o: %.c
 	$(call create_dir)

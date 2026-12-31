@@ -67,7 +67,7 @@ STATIC INLINE BOOL It8518IsUserWritable(UINT8 Address) {
 }
 
 /* ============================================================================
- * Probe / Init / EC RAM access — без изменений
+ * Probe / Init / EC RAM access
  * ============================================================================ */
 STATIC BOOL It8518ProbePort(UINT16 IndexPort, UINT16 DataPort) {
     Outb(IndexPort, IT8518_SIO_ENTER_KEY); IoWait();
@@ -261,7 +261,7 @@ STATIC BOOL It8518SciPending(VOID) {
 }
 
 /* ============================================================================
- * Shutdown hook — теперь читает регистры через квирк
+ * Shutdown hook
  *
  * Policy:
  *   1. Log final thermal/fan state (diagnostics only).
@@ -278,8 +278,6 @@ VOID It8518Shutdown(VOID) {
     StdOutPrintf("it8518: preparing EC for shutdown (quirk: %s)...\n",
                  Q ? Q->Name : "none");
 
-    /* 1. Snapshot final state — только те регистры, которые квирк
-     *    помечает как доступные. */
     if (Q && (Q->Flags & EC_QUIRK_HAS_CPU_TEMP)) {
         UINT8 CpuTemp = 0;
         if (It8518Read(Q->CpuTempReg, &CpuTemp) == SUCCESS) {

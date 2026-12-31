@@ -364,7 +364,7 @@ INT HidParseReportDescriptor(CONST UINT8 *Data, UINT32 Len, HidReportDesc *Out) 
 }
 
 /* ==========================================================================
- * Extractor: read a field value from a reporе
+ * Extractor: read a field value from a report
  * ======================================================================= */
 INT32 HidExtractField(CONST UINT8 *Report, UINT32 ReportLen, CONST HidField *F) {
     if (!Report || !F || ReportLen == 0) return 0;

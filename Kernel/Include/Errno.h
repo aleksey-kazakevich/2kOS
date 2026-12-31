@@ -49,10 +49,12 @@
 #define ENOSYS      38   /* Function not implemented */
 #define ENOTEMPTY   39   /* Directory not empty */
 #define ELOOP       40   /* Too many symbolic links */
+#define EIDRM       43
 
 #define EOVERFLOW   75   /* Value too large for data type */
 
 #define ENOTSOCK    88
+#define EDESTADDRREQ 89
 #define EAFNOSUPPORT 97
 #define EADDRINUSE  98
 #define ENOTCONN    107

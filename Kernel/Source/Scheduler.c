@@ -12,6 +12,7 @@
 #include <SpinLock.h>
 #include <Asm/Cpu.h>
 #include <Basecon.h>
+#include <Mem/Shm.h>
 #include <PerCpu.h>
 #include <Return.h>
 #include <Signal.h>

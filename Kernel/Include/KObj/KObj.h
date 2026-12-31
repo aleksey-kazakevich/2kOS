@@ -14,6 +14,7 @@ typedef enum {
     KOBJ_TYPE_STDIO,
     KOBJ_TYPE_BUFFER,       /* reserved for the future */
     KOBJ_TYPE_EVENT,        /* reserved for the future */
+    KOBJ_TYPE_SHM,
 } KObjType;
 
 typedef enum {

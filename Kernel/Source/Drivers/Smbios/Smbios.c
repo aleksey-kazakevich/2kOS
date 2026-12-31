@@ -561,7 +561,7 @@ STATIC VOID SmbiosParseType17(CONST UINT8 *Start, UINT32 FormattedLen) {
     D->DataWidth = T->DataWidth;
     
     if (T->Size == 0x7FFF) {
-        if (FormattedLen >= 40) {  // ExtendedSize есть только в 3.2+
+        if (FormattedLen >= 40) {  // ExtendedSize is only available in 3.2+
             D->SizeMB = T->ExtendedSize & 0x7FFFFFFF;
         } else {
             D->SizeMB = 0;

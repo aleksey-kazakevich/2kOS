@@ -26,8 +26,6 @@ STATIC VOID CmdMountPrintHelp(VOID) {
     StdOutPrintf("\n");
 }
 
-/* Разбирает имя на "диск" + индекс раздела.
- * Возвращает TRUE, если имя похоже на раздел (SATA0:1 или SATA0p1). */
 STATIC BOOL CmdMountParsePartition(CONST CHAR *Name,
                                    CHAR *DiskName, USIZE DiskNameSz,
                                    UINT32 *OutIndex) {
@@ -56,8 +54,6 @@ STATIC BOOL CmdMountParsePartition(CONST CHAR *Name,
     return FALSE;
 }
 
-/* Ищет точку монтирования по VfsInode (root) и возвращает её имя,
- * чтобы проверить, не занято ли уже. */
 STATIC BOOL CmdMountIsMounted(CONST CHAR *MountName) {
     if (!MountName || !VfsRootInode) return FALSE;
     CHAR Path[96];
@@ -111,12 +107,10 @@ INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
         }
     }
 
-    /* --- 1. Раздел или диск? --- */
     CHAR DiskName[DRIVE_NAME_MAX];
     UINT32 PartIndex = 0;
 
     if (CmdMountParsePartition(Name, DiskName, sizeof(DiskName), &PartIndex)) {
-        /* Похоже на раздел. Пробуем найти его по полному имени. */
         Part = DiskMgrFindPartition(Name);
         if (!Part) {
             StdErrPrintf("Partition not found: %s\n", Name);
@@ -129,10 +123,8 @@ INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
         StdOutPrintf("Partition %s: start LBA %llu, %llu sectors\n",
                       Part->Name, StartLba, SectorCount);
     } else {
-        /* Раздел не указан — монтируем весь диск. */
         D = DiskMgrFindDisk(Name);
         if (!D) {
-            /* Может быть, это алиас раздела? (disk.cfg) */
             Part = DiskMgrFindPartition(Name);
             if (Part) {
                 D = Part->ParentDisk;
@@ -159,9 +151,6 @@ INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
         }
     }
 
-    /* --- 2. Точка монтирования --- */
-    /* Для раздела — его полное имя (SATA0:1 / NVME1p2),
-     * для диска — имя диска. Алиас (из disk.cfg) — приоритетнее. */
     CHAR MountName[DRIVE_NAME_MAX];
     if (Part) {
         if (Part->Alias[0]) {
@@ -178,15 +167,11 @@ INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
     }
     MountName[sizeof(MountName) - 1] = '\0';
 
-    /* --- 3. Проверка «уже смонтировано» по РЕАЛЬНОЙ точке --- */
     if (CmdMountIsMounted(MountName)) {
         StdWarnPrintf("Already mounted: %s\n", MountName);
         return -1;
     }
 
-    /* Дополнительно: если это раздел, а на его LBA уже что-то висит
-     * (например, смонтировали весь диск SATA0, а теперь SATA0:1) —
-     * VfsMountEx отклонит по (Dev, StartLba). Сообщим понятнее. */
     if (Part) {
         CHAR ParentMount[DRIVE_NAME_MAX];
         StrnCpy(ParentMount, D->Name, sizeof(ParentMount) - 1);
@@ -199,11 +184,8 @@ INT CmdMountHandler(INT ArgC, CONST CHAR *ArgV[]) {
         }
     }
 
-    /* --- 4. Монтируем --- */
     StdOutPrintf("Mounting %s (as %s)...\n", Name, MountName);
 
-    /* Используем VfsMountEx, чтобы зафиксировать точку монтирования
-     * (VfsMount взял бы Dev->Name). */
     Result = VfsMountEx(FsType, D, StartLba, SectorCount, MountName, &Root);
     if (Result != 0) {
         StdErrPrintf("Mount failed (error %d)\n", Result);

@@ -34,6 +34,12 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_FSTAT,      (SyscallFunction)SysFstatHandler);
     SyscallRegister(SYS_NEWFSTATAT, (SyscallFunction)SysNewFstatAtHandler);
     SyscallRegister(SYS_GETDENTS64, (SyscallFunction)SysGetdents64Handler);
+	SyscallRegister(SYS_FCNTL, (SyscallFunction)SysFcntlHandler);
+	SyscallRegister(SYS_POLL, (SyscallFunction)SysPollHandler);
+	SyscallRegister(SYS_EPOLL_CREATE, (SyscallFunction)SysEpollCreateHandler);
+	SyscallRegister(SYS_EPOLL_CTL, (SyscallFunction)SysEpollCtlHandler);
+	SyscallRegister(SYS_EPOLL_WAIT, (SyscallFunction)SysEpollWaitHandler);
+    SyscallRegister(SYS_FTRUNCATE, (SyscallFunction)SysFtruncateHandler);
 
     /* Directory */
     SyscallRegister(SYS_GETCWD,  (SyscallFunction)SysGetcwdHandler);
@@ -44,12 +50,17 @@ STATIC VOID SyscallRegisterAll(VOID) {
     SyscallRegister(SYS_RMDIR,   (SyscallFunction)SysRmdirHandler);
     SyscallRegister(SYS_UNLINK,  (SyscallFunction)SysUnlinkHandler);
     SyscallRegister(SYS_UNLINKAT,(SyscallFunction)SysUnlinkAtHandler);
+    SyscallRegister(SYS_FTRUNCATE, (SyscallFunction)SysFtruncateHandler);
 
     /* Memory */
     SyscallRegister(SYS_BRK,    (SyscallFunction)SysBrkHandler);
     SyscallRegister(SYS_MMAP,   (SyscallFunction)SysMmapHandler);
     SyscallRegister(SYS_MUNMAP, (SyscallFunction)SysMunmapHandler);
     SyscallRegister(SYS_MPROTECT, (SyscallFunction)SysMprotectHandler);
+	SyscallRegister(SYS_SHMGET, (SyscallFunction)SysShmGetHandler);
+	SyscallRegister(SYS_SHMAT,  (SyscallFunction)SysShmAtHandler);
+	SyscallRegister(SYS_SHMDT,  (SyscallFunction)SysShmDtHandler);
+	SyscallRegister(SYS_SHMCTL, (SyscallFunction)SysShmCtlHandler);
 
     /* Pipe */
     SyscallRegister(SYS_PIPE,  (SyscallFunction)SysPipeHandler);
@@ -127,6 +138,7 @@ STATIC VOID SyscallRegisterAll(VOID) {
 	SyscallRegister(SYS_LISTEN,  (SyscallFunction)SysListenHandler);
 	SyscallRegister(SYS_CONNECT, (SyscallFunction)SysConnectHandler);
 	SyscallRegister(SYS_ACCEPT,  (SyscallFunction)SysAcceptHandler);
+    SyscallRegister(SYS_GETSOCKNAME, (SyscallFunction)SysGetsocknameHandler);
 
     StdOutPrintf("syscall: %d handlers registered\n", GSyscallCount);
 }

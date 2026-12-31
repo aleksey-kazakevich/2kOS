@@ -20,8 +20,10 @@ STATIC VOID FdEntryClose(FdEntry *E) {
     } else if (E->Kind == FD_KIND_PIPE) {
         if (E->PipeEnd) { PipeCloseEnd(E->PipeEnd); E->PipeEnd = NULLPTR; }
     } else if (E->Kind == FD_KIND_SOCKET) {
-    	if (E->Sock) { SocketClose(E->Sock); E->Sock = NULLPTR; }
-	}
+        if (E->Sock) { SocketClose(E->Sock); E->Sock = NULLPTR; }
+    } else if (E->Kind == FD_KIND_SHM) {
+        if (E->Shm) { ShmBackingRelease(E->Shm); E->Shm = NULLPTR; }
+    }
     E->Kind = FD_KIND_FREE;
     E->Flags = 0;
     E->Offset = 0;
@@ -149,4 +151,18 @@ VOID FdSetupStdio(FdTable *T, KObj *In, KObj *Out, KObj *Err) {
         T->Entries[2].RefCount = 1;
         KObjRef(Err);
     }
+}
+
+INT FdInstallShm(FdTable *T, ShmBacking *Shm, UINT32 Flags) {
+    if (!T || !Shm) return -EINVAL;
+    INT Fd = FdAlloc(T);
+    if (Fd < 0) return Fd;
+    FdEntry *E = &T->Entries[Fd];
+    E->Kind     = FD_KIND_SHM;
+    E->Shm      = Shm;
+    E->Flags    = Flags;
+    E->Offset   = 0;
+    E->RefCount = 1;
+    ShmBackingAcquire(Shm);
+    return Fd;
 }

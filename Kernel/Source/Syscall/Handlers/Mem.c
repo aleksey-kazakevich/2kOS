@@ -5,6 +5,7 @@
 #include <Mem/PhysAlloc.h>
 #include <Mem/PageCache.h>
 #include <Mem/Paging.h>
+#include <Mem/Shm.h>
 
 /* ============================================================================
  * brk(2) — Linux-compatible
@@ -118,24 +119,18 @@ UINT64 SysBrkHandler(UINT64 NewBrk) {
  * ========================================================================== */
 UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
                       UINT64 Flags, UINT64 Fd, UINT64 Off) {
-    (VOID)Fd;
-    (VOID)Off;
     Task *Cur = GetCurrentTask();
     if (!Cur || !Cur->IsUser || !Cur->PageTable) return SYSCALL_ERR(ESRCH);
 
     /* ---- Length validation ---- */
     if (Len == 0) return SYSCALL_ERR(EINVAL);
+    UINT64 OrigLen = Len;
     Len = (Len + PAGE_SIZE - 1) & ~(UINT64)(PAGE_SIZE - 1);
     if (Len == 0) return SYSCALL_ERR(EINVAL);  /* overflow */
 
     /* ---- Flag validation ---- */
-    /* Reject unknown flags (matches Linux do_mmap behavior). */
     if (Flags & ~MAP_ACCEPTED_FLAGS) return SYSCALL_ERR(EINVAL);
-
-    /* MAP_HUGETLB — we don't support huge pages. */
     if (Flags & MAP_HUGETLB) return SYSCALL_ERR(EINVAL);
-
-    /* MAP_SYNC — requires DAX-capable filesystem; we don't have one. */
     if (Flags & MAP_SYNC) return SYSCALL_ERR(EOPNOTSUPP);
 
     /* ---- Type: shared vs private ---- */
@@ -143,63 +138,69 @@ UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
     BOOL IsShared = (Type == MAP_SHARED || Type == MAP_SHARED_VALIDATE);
     BOOL IsPrivate = (Type == MAP_PRIVATE);
     if (!IsShared && !IsPrivate) return SYSCALL_ERR(EINVAL);
-    /* Both shared and private anonymous mappings are accepted.
-     * Shared-anon is treated as private in our implementation
-     * (no inter-process sharing yet), which is what Linux also
-     * effectively does for MAP_SHARED|MAP_ANON in many cases. */
 
-    /* ---- File-backed mmap ---- */
+    /* ---- File / KObj / SHM-backed mmap ---- */
     BOOL IsAnon = (Flags & MAP_ANONYMOUS) != 0;
+    ShmBacking *Shm = NULLPTR;
+
     if (!IsAnon) {
-        /* We don't support file-backed mmap yet. */
-        return SYSCALL_ERR(ENOSYS);
+        if (Off & (PAGE_SIZE - 1)) return SYSCALL_ERR(EINVAL);
+
+        FdEntry *E = FdGet(&Cur->Fds, (UINT32)Fd);
+        if (!E) return SYSCALL_ERR(EBADF);
+
+        if (E->Kind == FD_KIND_SHM) {
+            Shm = E->Shm;
+        } else if (E->Kind == FD_KIND_KOBJ && E->Obj &&
+                   E->Obj->Type == KOBJ_TYPE_SHM) {
+            Shm = (ShmBacking *)E->Obj->Private;
+        }
+
+        if (Shm) {
+            if (!IsShared) return SYSCALL_ERR(EINVAL);
+            UINT32 ShmSize = ShmBackingGetSize(Shm);
+            if (Off >= ShmSize) return SYSCALL_ERR(EINVAL);
+
+            UINT64 EffLen = ShmSize - Off;
+            if (OrigLen < EffLen) EffLen = OrigLen;
+            Len = (EffLen + PAGE_SIZE - 1) & ~(UINT64)(PAGE_SIZE - 1);
+            if (Len == 0) return SYSCALL_ERR(EINVAL);
+            /* Shm is set; fall through to address selection and mapping */
+        } else {
+            /* Regular file-backed mmap — not supported yet */
+            return SYSCALL_ERR(ENOSYS);
+        }
     }
 
     /* ---- FIXED vs non-FIXED ---- */
-    BOOL IsFixed           = (Flags & MAP_FIXED) != 0;
-    BOOL IsFixedNoReplace  = (Flags & MAP_FIXED_NOREPLACE) != 0;
-    BOOL IsExcl            = (Flags & MAP_EXCL) != 0;
+    BOOL IsFixed          = (Flags & MAP_FIXED) != 0;
+    BOOL IsFixedNoReplace = (Flags & MAP_FIXED_NOREPLACE) != 0;
 
-    /* MAP_FIXED and MAP_FIXED_NOREPLACE are mutually exclusive in Linux. */
     if (IsFixed && IsFixedNoReplace) return SYSCALL_ERR(EINVAL);
 
-    /* ---- Protection flags → PTE flags ---- */
-    /* PROT_NONE: page is present but has no access rights.
-     * In our PTE scheme, "no access" = no WRITABLE and NO_EXEC set,
-     * but PRESENT and USER must still be set so the page exists. */
+    /* ---- Protection flags -> PTE flags ---- */
     UINT64 PteFlags = PTE_PRESENT | PTE_USER;
     if (Prot & PROT_WRITE) PteFlags |= PTE_WRITABLE;
     if (!(Prot & PROT_EXEC)) PteFlags |= PTE_NO_EXEC;
-    /* PROT_NONE (Prot == 0): PteFlags stays PRESENT|USER|NO_EXEC,
-     * which means "readable but not executable, not writable".
-     * True PROT_NONE (no access at all) would require a separate
-     * PTE bit we don't have; this is a known limitation — see note
-     * at the end of the file. */
 
     /* ---- Choose target address ---- */
     UINT64 Target = 0;
 
     if (IsFixed || IsFixedNoReplace) {
-        /* ---- FIXED mapping ---- */
         if (Addr == 0) return SYSCALL_ERR(EINVAL);
         if ((Addr & (PAGE_SIZE - 1)) != 0) return SYSCALL_ERR(EINVAL);
-        if (Addr + Len < Addr) return SYSCALL_ERR(EINVAL);  /* overflow */
+        if (Addr + Len < Addr) return SYSCALL_ERR(EINVAL);
         if (Addr + Len > USER_ADDR_LIMIT) return SYSCALL_ERR(EINVAL);
-
-        /* Check if range is valid user-space */
         if (Addr < USER_CODE_VADDR) return SYSCALL_ERR(EINVAL);
 
         if (IsFixedNoReplace) {
-            /* MAP_FIXED_NOREPLACE: fail if ANY page in range is occupied. */
             for (UINT64 Va = Addr; Va < Addr + Len; Va += PAGE_SIZE) {
                 if (PagingLookupVirt(Cur->PageTable, Va) != 0) {
                     return SYSCALL_ERR(EEXIST);
                 }
             }
-            /* MAP_EXCL with FIXED_NOREPLACE: same behavior (Linux semantics). */
             Target = Addr;
         } else {
-            /* MAP_FIXED: silently unmap anything in the range. */
             for (UINT64 Va = Addr; Va < Addr + Len; Va += PAGE_SIZE) {
                 UINT64 Phys = PagingLookupVirt(Cur->PageTable, Va);
                 if (Phys) {
@@ -211,15 +212,12 @@ UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
             Target = Addr;
         }
     } else {
-        /* ---- Non-fixed: find a free region ---- */
-        /* Start searching from USER_MMAP_START. */
         BOOL Found = FALSE;
         for (UINT64 Va = USER_MMAP_START; Va + Len <= USER_MMAP_MAX; Va += PAGE_SIZE) {
             BOOL Free = TRUE;
             for (UINT64 Check = Va; Check < Va + Len; Check += PAGE_SIZE) {
                 if (PagingLookupVirt(Cur->PageTable, Check) != 0) {
                     Free = FALSE;
-                    /* Skip past the occupied page to avoid O(N^2). */
                     Va = (Check & ~(UINT64)(PAGE_SIZE - 1));
                     break;
                 }
@@ -229,13 +227,34 @@ UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
         if (!Found) return SYSCALL_ERR(ENOMEM);
     }
 
-    /* ---- Allocate and map pages ---- */
+    /* ---- Map pages ---- */
+    if (Shm) {
+        UINT32 StartPage = (UINT32)(Off / PAGE_SIZE);
+        UINT32 Pages     = (UINT32)(Len / PAGE_SIZE);
+
+        for (UINT32 I = 0; I < Pages; I++) {
+            UINT64 Phys = ShmBackingGetPage(Shm, StartPage + I);
+            if (Phys == 0 ||
+                PagingMapPage(Cur->PageTable,
+                              Target + (UINT64)I * PAGE_SIZE,
+                              Phys, PteFlags) != SUCCESS) {
+                for (UINT32 J = 0; J < I; J++) {
+                    PagingUnmapPage(Cur->PageTable, Target + (UINT64)J * PAGE_SIZE);
+                }
+                return SYSCALL_ERR(ENOMEM);
+            }
+        }
+
+        ShmBackingAcquire(Shm);
+        return Target;
+    }
+
+    /* ---- Anonymous mapping ---- */
     BOOL Populate = (Flags & MAP_POPULATE) != 0;
 
     for (UINT64 Va = Target; Va < Target + Len; Va += PAGE_SIZE) {
         VOID *Phys = PhysAllocAllocatePage(PhysAllocGet());
         if (!Phys) {
-            /* Rollback everything mapped in this call. */
             for (UINT64 Back = Target; Back < Va; Back += PAGE_SIZE) {
                 UINT64 P = PagingLookupVirt(Cur->PageTable, Back);
                 if (P) {
@@ -261,10 +280,6 @@ UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
             return SYSCALL_ERR(ENOMEM);
         }
 
-        /* MAP_POPULATE: touch the page to force allocation in any
-         * underlying layer. For anonymous mappings this is a no-op
-         * (we already allocated above), but we keep the logic for
-         * when file-backed mmap is added. */
         if (Populate) {
             volatile UINT8 *Touch = (volatile UINT8 *)PhysToVirt((UINT64)Phys);
             (void)Touch[0];
@@ -273,6 +288,7 @@ UINT64 SysMmapHandler(UINT64 Addr, UINT64 Len, UINT64 Prot,
 
     return Target;
 }
+
 
 /* ============================================================================
  * munmap(2) — Linux-compatible
@@ -436,4 +452,36 @@ UINT64 Sys2KosSmbiosMemHandler(UINT64 BufPtr, UINT64 Size) {
     if (SyscallCopyToUser((VOID *)BufPtr, &Info, sizeof(Info)) != 0)
         return SYSCALL_ERR(EFAULT);
     return sizeof(Info);
+}
+
+UINT64 SysShmGetHandler(UINT64 Key, UINT64 Size, UINT64 ShmFlg) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    INT Rc = ShmGet((INT)Key, (UINT32)Size, (INT)ShmFlg);
+    if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+    return (UINT64)Rc;
+}
+
+UINT64 SysShmAtHandler(UINT64 ShmId, UINT64 Addr, UINT64 ShmFlg) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    UINT64 Rc = ShmAt((INT)ShmId, Addr, (INT)ShmFlg);
+    if (Rc > 0x00007FFFFFFFFFFFULL) return Rc;   /* already -errno */
+    return Rc;
+}
+
+UINT64 SysShmDtHandler(UINT64 Addr) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    INT Rc = ShmDt(Addr);
+    if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+    return 0;
+}
+
+UINT64 SysShmCtlHandler(UINT64 ShmId, UINT64 Cmd, UINT64 Buf) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    INT Rc = ShmCtl((INT)ShmId, (INT)Cmd, Buf);
+    if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+    return 0;
 }

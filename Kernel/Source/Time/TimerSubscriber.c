@@ -83,7 +83,7 @@ VOID TimerSubscriberTick(VOID) {
     if (!GInitialized) return;
     if (ListEmpty(&GSubscriberList)) return;
 
-    // Собираем колбэки в локальный массив, НЕ вызывая их под локом
+    // Collect callbacks into a local array, without invoking them while holding the lock.
     #define TSR_MAX 64
     TimerCallback Cbs[TSR_MAX];
     VOID *Uds[TSR_MAX];
@@ -114,7 +114,7 @@ VOID TimerSubscriberTick(VOID) {
 
     SpinLockReleaseIrq(&GSubscriberLock, Flags);
 
-    // Вне лока, вне ISR-контекста по локам
+    // Outside of a lock, and outside of any ISR context involving locks
     for (UINT32 I = 0; I < CbCount; I++) {
         if (Cbs[I]) Cbs[I](Uds[I]);
     }

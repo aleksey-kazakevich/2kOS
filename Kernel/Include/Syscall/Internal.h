@@ -99,34 +99,6 @@
 
 #define WNOHANG 1
 
-#define WM_USER_STYLE_OVERLAPPED  0x00000001
-#define WM_USER_STYLE_CAPTION     0x00000002
-#define WM_USER_STYLE_CLOSEBOX    0x00000004
-#define WM_USER_STYLE_MINBOX      0x00000008
-#define WM_USER_STYLE_MAXBOX      0x00000010
-
-#define WM_USER_PAINT      0x000F
-#define WM_USER_CLOSE      0x0010
-#define WM_USER_LBUTTONDOWN 0x0201
-#define WM_USER_LBUTTONUP   0x0202
-#define WM_USER_MOUSEMOVE   0x0200
-#define WM_USER_KEYDOWN     0x0100
-#define WM_USER_DESTROY     0x0002
-
-typedef struct {
-    UINT64 Hwnd;
-    UINT32 Msg;
-    UINT64 WParam;
-    INT64  LParam;
-} WmUserMessage;
-
-typedef struct {
-    UINT64 Hwnd;
-    UINT32 LayerSlot;
-    INT32  X, Y, Width, Height;
-} WmCreateResult;
-
-
 /* ============================================================================
  * Linux-compatible system call numbers (x86_64).
  *
@@ -141,6 +113,7 @@ typedef struct {
 #define SYS_CLOSE          3    /* close(fd)                    */
 #define SYS_STAT           4    /* stat(path, statbuf)          */
 #define SYS_FSTAT          5    /* fstat(fd, statbuf)           */
+#define SYS_POLL           7
 #define SYS_LSEEK          8    /* lseek(fd, offset, whence)    */
 #define SYS_MMAP           9    /* mmap(addr, len, prot, flags, fd, off) */
 #define SYS_MPROTECT      10    /* mprotect(addr, len, prot) */
@@ -151,6 +124,9 @@ typedef struct {
 #define SYS_RT_SIGRETURN   15
 #define SYS_KILL           62
 #define SYS_PIPE          22    /* pipe(int pipefd[2])          */
+#define SYS_SHMGET        29
+#define SYS_SHMAT         30
+#define SYS_SHMCTL        31
 #define SYS_PAUSE         34
 #define SYS_GETPID        39    /* getpid()                     */
 #define SYS_SOCKET        41
@@ -160,12 +136,16 @@ typedef struct {
 #define SYS_RECVFROM      45
 #define SYS_BIND 		  49
 #define SYS_LISTEN        50
+#define SYS_GETSOCKNAME   51
 #define SYS_SOCKETPAIR    53
 #define SYS_CLONE         56
 #define SYS_FORK          57
 #define SYS_EXECVE        59
 #define SYS_EXIT          60    /* exit(code)                   */
 #define SYS_WAIT4         61
+#define SYS_SHMDT         67
+#define SYS_FCNTL         72
+#define SYS_FTRUNCATE     77
 #define SYS_GETCWD        79    /* getcwd(buf, size)            */
 #define SYS_CHDIR         80    /* chdir(path)                  */
 #define SYS_FCHDIR        81    /* fchdir(fd)                   */
@@ -187,9 +167,12 @@ typedef struct {
 #define SYS_UMOUNT2      166    /* umount2(target, flags)       */
 #define SYS_REBOOT       169    /* reboot(magic1, magic2, cmd, arg) */
 #define SYS_FUTEX        202
+#define SYS_EPOLL_CREATE 213
 #define SYS_GETDENTS64   217    /* getdents64(fd, dirp, count)  */
 #define SYS_SET_TID_ADDR 218
 #define SYS_EXIT_GROUP   231
+#define SYS_EPOLL_WAIT   232
+#define SYS_EPOLL_CTL    233
 #define SYS_OPENAT       257    /* openat(dirfd, path, flags, mode) */
 #define SYS_MKDIRAT      258    /* mkdirat(dirfd, path, mode)   */
 #define SYS_NEWFSTATAT   262    /* newfstatat(dirfd, path, buf, flags) */
@@ -325,6 +308,39 @@ _Static_assert(sizeof(LinuxStat64) == 144,
                "LinuxStat64 must be exactly 144 bytes (Linux x86_64 ABI)");
 _Static_assert(sizeof(LinuxDirent64) == 19,
                "LinuxDirent64 header must be 19 bytes (d_name is flexible)");
+
+typedef struct {
+    INT   fd;
+    INT16 events;
+    INT16 revents;
+} PollFd;
+
+typedef union EpollData {
+    VOID    *ptr;
+    INT      fd;
+    UINT32   u32;
+    UINT64   u64;
+} EpollData;
+
+typedef struct {
+    UINT32   events;
+    EpollData data;
+} __attribute__((packed)) EpollEvent;
+
+typedef struct EpollCtx EpollCtx;
+typedef struct EpollItem {
+    INT           Fd;
+    UINT32        Events;
+    EpollData     Data;
+    struct EpollItem *Next;
+} EpollItem;
+
+struct EpollCtx {
+    EpollItem    *Items;
+    UINT32        ItemCount;
+    SpinLock      Lock;
+    ListHead      Waiters;
+};
 
 /* ============================================================================
  * Shared helpers
@@ -498,6 +514,13 @@ UINT64 SysStatHandler        (UINT64 PathPtr, UINT64 StatBufPtr, UINT64 Unused);
 UINT64 SysFstatHandler       (UINT64 Fd, UINT64 StatBufPtr);
 UINT64 SysNewFstatAtHandler  (UINT64 DirFd, UINT64 PathPtr, UINT64 StatBufPtr, UINT64 Flags);
 UINT64 SysGetdents64Handler  (UINT64 Fd, UINT64 DirpPtr, UINT64 Count);
+UINT64 SysEpollCreateHandler (UINT64 Flags);
+UINT64 SysEpollCtlHandler    (UINT64 EpollFd, UINT64 Op, UINT64 Fd, UINT64 EventPtr);
+UINT64 SysEpollWaitHandler   (UINT64 EpollFd, UINT64 EventsPtr, 
+                              UINT64 MaxEvents, UINT64 Timeout);
+UINT64 SysPollHandler        (UINT64 FdsPtr, UINT64 Nfds, UINT64 Timeout);
+UINT64 SysFcntlHandler       (UINT64 Fd, UINT64 Cmd, UINT64 Arg);
+UINT64 SysFtruncateHandler   (UINT64 Fd, UINT64 Length);
 
 /* Directory operations */
 UINT64 SysGetcwdHandler      (UINT64 BufPtr, UINT64 Size);
@@ -514,6 +537,10 @@ UINT64 SysBrkHandler         (UINT64 NewBrk);
 UINT64 SysMmapHandler        (UINT64 Addr, UINT64 Len, UINT64 Prot, UINT64 Flags, UINT64 Fd, UINT64 Off);
 UINT64 SysMunmapHandler      (UINT64 Addr, UINT64 Len);
 UINT64 SysMprotectHandler    (UINT64 Addr, UINT64 Len, UINT64 Prot);
+UINT64 SysShmGetHandler      (UINT64 Key, UINT64 Size, UINT64 ShmFlg);
+UINT64 SysShmAtHandler       (UINT64 ShmId, UINT64 Addr, UINT64 ShmFlg);
+UINT64 SysShmDtHandler       (UINT64 Addr);
+UINT64 SysShmCtlHandler      (UINT64 ShmId, UINT64 Cmd, UINT64 Buf);
 
 /* Pipe */
 UINT64 SysPipeHandler(UINT64 PipefdPtr);
@@ -598,3 +625,4 @@ UINT64 SysBindHandler(UINT64, UINT64, UINT64);
 UINT64 SysListenHandler(UINT64, UINT64);
 UINT64 SysConnectHandler(UINT64, UINT64, UINT64);
 UINT64 SysAcceptHandler(UINT64, UINT64, UINT64);
+UINT64 SysGetsocknameHandler(UINT64 Fd, UINT64 AddrPtr, UINT64 AddrLenPtr);

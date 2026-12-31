@@ -169,12 +169,19 @@ TcpSocket *TcpSocketCreate(VOID) {
     ListInit(&S->RecvQueue);
     ListInit(&S->AcceptQueue);
     ListInit(&S->Node);   /* FIX: Node must be initialised */
+    ListInit(&S->GlobalNode);
 
     return S;
 }
 
 VOID TcpSocketDestroy(TcpSocket *S) {
     if (!S) return;
+
+    if (S->GlobalNode.Next != &S->GlobalNode && S->GlobalNode.Prev != &S->GlobalNode) {
+        UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
+        ListDel(&S->GlobalNode);
+        SpinLockReleaseIrq(&GTcpLock, F);
+    }
 
     if (S->Node.Next != &S->Node && S->Node.Prev != &S->Node) {
         UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
@@ -443,15 +450,24 @@ STATIC VOID TcpSendRst(TcpSocket *S) {
 INT TcpBind(TcpSocket *S, UINT32 Addr, UINT16 Port) {
     if (!S) return NO_OBJECT;
     if (S->State != TCP_STATE_CLOSED) return INCORRECT_VALUE;
-
     UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
-    BOOL InUse = TcpPortInUse(Port, Addr);
-    SpinLockReleaseIrq(&GTcpLock, F);
-
-    if (InUse) return ALREADY_EXISTS;
-
+    if (Port == 0) {
+        /* Ephemeral port assignment */
+        Port = TcpAllocEphemeralPort();
+        if (Port == 0) {
+            SpinLockReleaseIrq(&GTcpLock, F);
+            return NO_MEMORY;
+        }
+    } else {
+        BOOL InUse = TcpPortInUse(Port, Addr);
+        if (InUse) {
+            SpinLockReleaseIrq(&GTcpLock, F);
+            return ALREADY_EXISTS;
+        }
+    }
     S->LocalAddr = Addr;
     S->LocalPort = Port;
+    SpinLockReleaseIrq(&GTcpLock, F);
     return SUCCESS;
 }
 
@@ -477,6 +493,17 @@ INT TcpConnect(TcpSocket *S, UINT32 Addr, UINT16 Port) {
     S->RemoteAddr = Addr;
     S->RemotePort = Port;
 
+    if (S->LocalAddr == 0) {
+        IpV4Route *Route = IpV4RouteLookup(Addr);
+        if (Route) {
+            if (Route->Src != 0) {
+                S->LocalAddr = Route->Src;
+            } else if (Route->Dev) {
+                S->LocalAddr = *(UINT32*)Route->Dev->IpAddr;
+            }
+        }
+    }
+
     if (S->LocalPort == 0) {
         UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
         S->LocalPort = TcpAllocEphemeralPort();
@@ -487,7 +514,7 @@ INT TcpConnect(TcpSocket *S, UINT32 Addr, UINT16 Port) {
     S->State = TCP_STATE_SYN_SENT;
 
     UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
-    ListAddTail(&GTcpSockets, &S->Node);
+    ListAddTail(&GTcpSockets, &S->GlobalNode);
     SpinLockReleaseIrq(&GTcpLock, F);
 
     TcpSendSyn(S);
@@ -498,17 +525,18 @@ TcpSocket *TcpAccept(TcpSocket *ListenSock) {
     if (!ListenSock || ListenSock->State != TCP_STATE_LISTEN) return NULLPTR;
 
     UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
-    if (ListEmpty(&ListenSock->AcceptQueue)) {
-        SpinLockReleaseIrq(&GTcpLock, F);
-        return NULLPTR;
+    ListHead *Pos;
+    ListForEach(Pos, &ListenSock->AcceptQueue) {
+        TcpSocket *New = ListEntry(Pos, TcpSocket, Node);
+        if (New->State == TCP_STATE_ESTABLISHED) {
+            ListDel(&New->Node);
+            ListenSock->AcceptQueueLen--;
+            SpinLockReleaseIrq(&GTcpLock, F);
+            return New;
+        }
     }
-    TcpSocket *New = ListEntry(ListenSock->AcceptQueue.Next, TcpSocket, Node);
-    ListDel(&New->Node);
-    ListenSock->AcceptQueueLen--;
-    ListAddTail(&GTcpSockets, &New->Node);
     SpinLockReleaseIrq(&GTcpLock, F);
-
-    return New;
+    return NULLPTR;
 }
 
 /*
@@ -587,12 +615,6 @@ INT TcpRecv(TcpSocket *S, UINT8 *Buf, UINT32 Len) {
             SpinLockReleaseIrq(&GTcpLock, F2);
             break;
         }
-
-        /* FIX: advance RcvNxt/RcvWnd once per consumed chunk. */
-        UINTPTR F3 = SpinLockAcquireIrq(&GTcpLock);
-        S->RcvNxt += ToCopy;
-        S->RcvWnd += ToCopy;
-        SpinLockReleaseIrq(&GTcpLock, F3);
     }
 
     return (INT)Copied;
@@ -629,6 +651,7 @@ INT TcpAbort(TcpSocket *S) {
     if (S->State != TCP_STATE_CLOSED) TcpSendRst(S);
 
     UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
+    if (S->GlobalNode.Next && S->GlobalNode.Prev) ListDel(&S->GlobalNode);
     if (S->Node.Next && S->Node.Prev) ListDel(&S->Node);
     SpinLockReleaseIrq(&GTcpLock, F);
 
@@ -659,7 +682,7 @@ VOID TcpTick(VOID) {
     UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
     ListHead *Pos, *Next;
     ListForEachSafe(Pos, Next, &GTcpSockets) {
-        TcpSocket *S = ListEntry(Pos, TcpSocket, Node);
+        TcpSocket *S = ListEntry(Pos, TcpSocket, GlobalNode);
         if (!S->TimerActive) continue;
         if (Now < S->TimerExpires) continue;
 
@@ -710,29 +733,29 @@ VOID TcpTick(VOID) {
 
 STATIC TcpSocket *TcpFindSocket(UINT16 LocalPort, UINT16 RemotePort,
                                 UINT32 LocalAddr, UINT32 RemoteAddr) {
-    ListHead *Pos;
-
-    /* Exact 5-tuple first. */
-    ListForEach(Pos, &GTcpSockets) {
-        TcpSocket *S = ListEntry(Pos, TcpSocket, Node);
-        if (S->LocalPort == LocalPort &&
-            S->RemotePort == RemotePort &&
-            S->LocalAddr == LocalAddr &&
-            S->RemoteAddr == RemoteAddr) {
-            return S;
-        }
-    }
-
-    /* Listener with wildcard or matching address. */
-    ListForEach(Pos, &GTcpListeners) {
-        TcpSocket *S = ListEntry(Pos, TcpSocket, Node);
-        if (S->LocalPort == LocalPort &&
-            (S->LocalAddr == 0 || S->LocalAddr == LocalAddr)) {
-            return S;
-        }
-    }
-
-    return NULLPTR;
+	ListHead *Pos;
+	TcpSocket *Best = NULLPTR;
+	/* Exact 5-tuple first. */
+	ListForEach(Pos, &GTcpSockets) {
+        TcpSocket *S = ListEntry(Pos, TcpSocket, GlobalNode);
+		if (S->LocalPort == LocalPort &&
+			S->RemotePort == RemotePort &&
+			(S->LocalAddr == 0 || S->LocalAddr == LocalAddr) &&
+			S->RemoteAddr == RemoteAddr) {
+			if (S->LocalAddr == LocalAddr) return S; /* Exact match */
+			if (!Best) Best = S;
+		}
+	}
+	if (Best) return Best;
+	/* Listener with wildcard or matching address. */
+	ListForEach(Pos, &GTcpListeners) {
+		TcpSocket *S = ListEntry(Pos, TcpSocket, Node);
+		if (S->LocalPort == LocalPort &&
+			(S->LocalAddr == 0 || S->LocalAddr == LocalAddr)) {
+			return S;
+		}
+	}
+	return NULLPTR;
 }
 
 STATIC VOID TcpSendResetFor(UINT32 SrcAddr, UINT32 DstAddr,
@@ -780,10 +803,11 @@ STATIC VOID TcpHandleSegment(TcpSocket *S, TcpHeader *Tcp,
         TcpSocket *New = TcpSocketCreate();
         if (!New) break;
 
-        New->LocalAddr  = S->LocalAddr;
-        New->LocalPort  = S->LocalPort;
-        New->RemoteAddr = SrcAddr;
-        New->RemotePort = Ntohs(Tcp->SrcPort);
+		New->LocalAddr  = S->LocalAddr ? S->LocalAddr : DstAddr;
+		New->LocalPort  = S->LocalPort;
+		New->RemoteAddr = SrcAddr;
+		New->RemotePort = Ntohs(Tcp->SrcPort);
+  	    New->ParentListener = S;
 
         New->Irs    = Seq;
         New->RcvNxt = Seq + 1;
@@ -797,6 +821,7 @@ STATIC VOID TcpHandleSegment(TcpSocket *S, TcpHeader *Tcp,
         UINTPTR F = SpinLockAcquireIrq(&GTcpLock);
         if (S->AcceptQueueLen < S->BackLog) {
             ListAddTail(&S->AcceptQueue, &New->Node);
+        	ListAddTail(&GTcpSockets, &New->GlobalNode);
             S->AcceptQueueLen++;
             SpinLockReleaseIrq(&GTcpLock, F);
         } else {
@@ -826,14 +851,22 @@ STATIC VOID TcpHandleSegment(TcpSocket *S, TcpHeader *Tcp,
         }
         break;
 
-    case TCP_STATE_SYN_RCVD:
-        if (Flags & TCP_FLAG_ACK) {
-            S->State       = TCP_STATE_ESTABLISHED;
-            S->TimerActive = FALSE;
-            if (S->ConnectCb) S->ConnectCb(S, TRUE);
-            TcpSendFromQueue(S);
-        }
-        break;
+	case TCP_STATE_SYN_RCVD:
+		if (Flags & TCP_FLAG_ACK) {
+		    S->State       = TCP_STATE_ESTABLISHED;
+		    S->TimerActive = FALSE;
+
+        	TcpSendSegment(S, S->SndNxt, S->RcvNxt, TCP_FLAG_ACK,
+                       NULLPTR, 0);
+
+		    if (S->ConnectCb) S->ConnectCb(S, TRUE);
+		    TcpSendFromQueue(S);
+		    
+		    if (S->ParentListener && S->ParentListener->RecvCb) {
+		        S->ParentListener->RecvCb(S->ParentListener);
+		    }
+		}
+		break;
 
     case TCP_STATE_ESTABLISHED:
         if (Flags & TCP_FLAG_ACK) {

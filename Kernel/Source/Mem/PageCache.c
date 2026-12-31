@@ -183,7 +183,7 @@ STATIC PCachePage *PCacheGetPage(Disk *Disk, UINT64 Lba) {
             Page->Flags |= PCACHE_FLAG_LOCKED;
             Page->RefCount++;
             SpinLockReleaseIrq(&GPCache.Lock, Flags);
-            // Читаем с диска
+
             INT Rc = PCacheReadDirect(Disk, Lba, Page->SectorCount, Page->Data);
             Flags = SpinLockAcquireIrq(&GPCache.Lock);
             Page->Flags &= ~PCACHE_FLAG_LOCKED;

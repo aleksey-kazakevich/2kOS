@@ -159,10 +159,7 @@ VOID DiskCfgComputeId(Disk *D, UINT64 StartLba, UINT64 SectorCount,
 }
 
 /* ============================================================================
- * READ VOLUME — via temporary VfsMount + direct file read
- *
- * ВАЖНО: на этом этапе загрузки user-space cfgparse ещё недоступен,
- * поэтому читаем файл напрямую через VFS.
+ * READ VOLUME - via temporary VfsMount + direct file read
  * ============================================================================ */
 STATIC CONST CHAR *DiskCfg_FsKindToName(DiskCfgFsKind Fs) {
     switch (Fs) {
@@ -173,8 +170,6 @@ STATIC CONST CHAR *DiskCfg_FsKindToName(DiskCfgFsKind Fs) {
     }
 }
 
-/* Временное монтирование → чтение файла → размонтирование.
- * Возвращает содержимое файла в Out. */
 STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba,
                                      UINT64 SectorCount,
                                      DiskCfgFsKind Fs,
@@ -183,7 +178,6 @@ STATIC INT DiskCfg_ReadFileTemporary(Disk *D, UINT64 StartLba,
     CONST CHAR *FsName = DiskCfg_FsKindToName(Fs);
     if (!FsName) RETURN(NOT_SUPPORTED);
 
-    /* Сохраняем CWD (VfsMount делает VfsCd) */
     VfsInode *SavedCwd = VfsCurrentDir;
     if (SavedCwd) VfsInodeRef(SavedCwd);
     CHAR SavedPath[PATH_MAX];
@@ -239,7 +233,6 @@ INT DiskCfgReadVolume(Disk *D, UINT64 StartLba, UINT64 SectorCount,
     if (Fs != DISKCFG_FS_FAT32 && Fs != DISKCFG_FS_EXFAT)
         RETURN(NOT_SUPPORTED);
 
-    /* Читаем disk.cfg напрямую через VFS (без user-space cfgparse). */
     UINT8 Buf[1024];
     UINT32 Len = 0;
     INT Rc = DiskCfg_ReadFileTemporary(D, StartLba, SectorCount, Fs,

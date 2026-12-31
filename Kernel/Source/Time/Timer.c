@@ -365,7 +365,7 @@ UINT64 TimerTicks(VOID) {
     if (HpetIsAvailable()) {
         return HpetReadCounter();
     }
-    return GTimer.Ticks;
+    return GTimer.SchedTicks;
 }
 
 UINT32 TimerFreq(VOID) {

@@ -275,6 +275,7 @@ VOID KMain(VOID) {
     SmpInit();
     SchedulerInit();
     SyscallInit();
+    ShmInit();
     PCacheInit();
     PowerInit();
 
@@ -411,6 +412,7 @@ VOID KMain(VOID) {
 
 #ifdef CONFIG_NET_CORE
     NetworkInit();
+    InetInit();
     NetworkLateInit();
     DhcpStartOnAllInterfaces(NULLPTR);
 #endif

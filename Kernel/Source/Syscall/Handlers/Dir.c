@@ -1,9 +1,44 @@
 #include <Syscall/Internal.h>
 #include <Lib/String.h>
+#include <Fs/FdTable.h>
+#include <KObj/KObj.h>
+#include <KObj/Shm.h>
+#include <Fs/Vfs.h>
+#include <Return.h>
+#include <Errno.h>
 
 /* ============================================================================
- * getcwd / chdir / fchdir / mkdir / mkdirat / rmdir / unlink / unlinkat
- * ========================================================================== */
+* POSIX SHM unlink helper (internal)
+*
+* Handles unlink() calls on paths like "/Device/Shm/<name>".
+* The KObj is removed from the namespace; the ShmBacking survives
+* until the last fd/mmap reference is dropped.
+* ========================================================================== */
+STATIC UINT64 SysShmUnlinkInternal(CONST CHAR *ShmName) {
+    if (!ShmName || !ShmName[0]) return SYSCALL_ERR(EINVAL);
+
+    KObj *ShmDir = KObjFindByPath("\\Device\\Shm");
+    if (!ShmDir) return SYSCALL_ERR(ENOENT);
+
+    KObj *Obj = KObjFindByPathRelative(ShmDir, ShmName);
+    KObjUnref(ShmDir);
+    if (!Obj) return SYSCALL_ERR(ENOENT);
+
+    /*
+     * Obj has RefCount >= 2: 1 from the tree + 1 from our lookup.
+     * KObjDestroy drops the tree ref (RefCount -> 1, KObj stays in tree).
+     * Then our KObjUnref drops the lookup ref (RefCount -> 0),
+     * which triggers ShmKObjDestroy -> ShmBackingRelease.
+     */
+    KObjDestroy(Obj);
+    KObjUnref(Obj);
+
+    return 0;
+}
+
+/* ============================================================================
+* getcwd / chdir / fchdir / mkdir / mkdirat / rmdir / unlink / unlinkat
+* ========================================================================== */
 
 UINT64 SysGetcwdHandler(UINT64 BufPtr, UINT64 Size) {
     Task *Cur = GetCurrentTask();
@@ -16,7 +51,6 @@ UINT64 SysGetcwdHandler(UINT64 BufPtr, UINT64 Size) {
 
     INT Err = SyscallCopyPathToUser(KernelPath, (CHAR *)BufPtr, (USIZE)Size);
     if (Err < 0) return SYSCALL_ERR(-Err);
-
     return BufPtr;
 }
 
@@ -41,7 +75,6 @@ UINT64 SysChdirHandler(UINT64 PathPtr) {
         default:        return SYSCALL_ERR(ENOTDIR);
         }
     }
-
     if (NewDir->IMode != FT_DIR) {
         VfsInodeUnref(NewDir);
         return SYSCALL_ERR(ENOTDIR);
@@ -49,13 +82,10 @@ UINT64 SysChdirHandler(UINT64 PathPtr) {
 
     VfsInode *Old = Cur->Cwd;
     Cur->Cwd = NewDir;
-
     if (Old) VfsInodeUnref(Old);
-
     if (VfsCurrentDir) VfsInodeUnref(VfsCurrentDir);
     VfsCurrentDir = NewDir;
     VfsInodeRef(VfsCurrentDir);
-
     VfsUpdateCurrentPath();
     return 0;
 }
@@ -74,11 +104,9 @@ UINT64 SysFchdirHandler(UINT64 Fd) {
     VfsInode *Old = Cur->Cwd;
     Cur->Cwd = NewDir;
     if (Old) VfsInodeUnref(Old);
-
     if (VfsCurrentDir) VfsInodeUnref(VfsCurrentDir);
     VfsCurrentDir = NewDir;
     VfsInodeRef(VfsCurrentDir);
-
     VfsUpdateCurrentPath();
     return 0;
 }
@@ -125,7 +153,6 @@ UINT64 SysMkdirAtHandler(UINT64 DirFd, UINT64 PathPtr, UINT64 Mode) {
     VfsInode *NewDir = NULLPTR;
     Rc = VfsMkdir(Base, Path, (UINT32)Mode, &NewDir);
     VfsInodeUnref(Base);
-
     if (Rc != SUCCESS) {
         switch (Rc) {
         case ALREADY_EXISTS:  return SYSCALL_ERR(EEXIST);
@@ -171,6 +198,12 @@ UINT64 SysUnlinkHandler(UINT64 PathPtr) {
                                               Path, sizeof(Path));
     if (Rc != 0) return SYSCALL_ERR((UINT64)(-Rc));
 
+    /* ---- POSIX SHM interception ---- */
+    if (StrnCmp(Path, "/Device/Shm/", 12) == 0) {
+        return SysShmUnlinkInternal(Path + 12);
+    }
+
+    /* ---- Normal VFS unlink ---- */
     VfsInode *Base = Cur->Cwd ? Cur->Cwd : VfsCurrentDir;
     if (!Base) return SYSCALL_ERR(ENOENT);
 
@@ -203,7 +236,6 @@ UINT64 SysUnlinkAtHandler(UINT64 DirFd, UINT64 PathPtr, UINT64 Flags) {
         Rc = VfsUnlink(Base, Path);
     }
     VfsInodeUnref(Base);
-
     if (Rc != SUCCESS) {
         switch (Rc) {
         case NOT_FOUND:       return SYSCALL_ERR(ENOENT);

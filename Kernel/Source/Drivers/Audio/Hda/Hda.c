@@ -384,7 +384,7 @@ STATIC INT HdaInitCodec(UINT8 Codec) {
     HdaIcSend(HdaVerb(Codec, PinNid, 0x705, 0x00)); /* Power D0 */
     TimerMdelay(5);
     HdaIcSend(HdaVerb(Codec, PinNid, 0x707, 0x40)); /* Pin Control: OUT_EN */
-    HdaIcSend(HdaVerb(Codec, PinNid, 0x70C, 0x02)); /* EAPD Enable (для ноутбуков) */
+    HdaIcSend(HdaVerb(Codec, PinNid, 0x70C, 0x02)); /* EAPD Enable */
     HdaIcSend(HdaVerb(Codec, PinNid, 0x3B0, 0x7F)); /* Unmute Out + Max Gain */
 
     UINT32 ConnLen = HdaIcSend(HdaVerb(Codec, PinNid, 0xF00, 0x0E));
@@ -546,7 +546,7 @@ STATIC VOID HdaSetupStream0(VOID) {
     /* Format: 48 kHz, 16-bit, stereo */
     HdaSdWrite16(Sd, HDA_SD_FORMAT, 0x0011);
 
-    /* CBL и LVI */
+    /* CBL and LVI */
     HdaSdWrite(Sd, HDA_SD_CBL, HDA_DMA_BUF_SIZE);
     HdaSdWrite16(Sd, HDA_SD_LVI, HDA_BDL_ENTRIES - 1);
 

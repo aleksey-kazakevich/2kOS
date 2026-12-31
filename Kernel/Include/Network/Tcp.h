@@ -200,6 +200,9 @@ typedef struct TcpSocket {
     VOID  *Priv;
 
     ListHead Node;
+    ListHead GlobalNode;
+
+    struct TcpSocket *ParentListener;
 } TcpSocket;
 
 #define TCP_ERROR_CONNECTION_RESET   1

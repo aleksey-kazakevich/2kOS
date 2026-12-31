@@ -2,6 +2,7 @@
 
 #include <Linux/Fcntl.h>
 #include <KObj/KObj.h>
+#include <KObj/Shm.h>
 #include <Fs/Vfs.h>
 #include <Types.h>
 
@@ -31,6 +32,7 @@ typedef enum {
     FD_KIND_KOBJ,       /* backed by KObj      */
     FD_KIND_PIPE,
     FD_KIND_SOCKET,
+    FD_KIND_SHM,
 } FdKind;
 
 typedef struct {
@@ -41,6 +43,7 @@ typedef struct {
         KObj    *Obj;
         struct Socket *Sock;
 		PipeEnd *PipeEnd;
+        ShmBacking  *Shm; 
     };
     UINT64 Offset;      /* only meaningful for FD_KIND_VFS */
     UINT32 RefCount;    /* for future dup() support */
@@ -62,6 +65,7 @@ VOID     FdFree(FdTable *T, UINT32 Fd);
 FdEntry *FdGet(FdTable *T, UINT32 Fd);              /* NULL if invalid/free */
 INT      FdInstallVfs(FdTable *T, VfsFile *File, UINT32 Flags);
 INT      FdInstallKObj(FdTable *T, KObj *Obj, UINT32 Flags);
+INT      FdInstallShm(FdTable *T, ShmBacking *Shm, UINT32 Flags);
 
 INT FdInstallPipeEnd(FdTable *T, PipeEnd *End, UINT32 Flags);
 

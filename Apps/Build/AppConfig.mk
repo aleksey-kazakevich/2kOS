@@ -7,6 +7,7 @@ APP_ECHO := y
 APP_HEXDUMP := y
 APP_MEM := y
 APP_MKDIR := y
+APP_POLLTEST := y
 APP_POWER := y
 APP_READ := y
 APP_RM := y
@@ -15,5 +16,5 @@ APP_SMPINFO := y
 APP_TOUCH := y
 APP_UNMOUNT := y
 
-APP_BINARIES := cd cfgparse copy echo hexdump mem mkdir power read rm rmdir smpinfo touch unmount
-APP_SRCS := cd/Src/cd.c cfgparse/Src/cfgparse.c copy/Src/copy.c echo/Src/echo.c hexdump/Src/hexdump.c mem/Src/mem.c mkdir/Src/mkdir.c power/Src/power.c read/Src/read.c rm/Src/rm.c rmdir/Src/rmdir.c smpinfo/Src/smpinfo.c touch/Src/touch.c unmount/Src/unmount.c
+APP_BINARIES := cd cfgparse copy echo hexdump mem mkdir polltest power read rm rmdir smpinfo touch unmount
+APP_SRCS := cd/Src/cd.c cfgparse/Src/cfgparse.c copy/Src/copy.c echo/Src/echo.c hexdump/Src/hexdump.c mem/Src/mem.c mkdir/Src/mkdir.c polltest/Src/polltest.c power/Src/power.c read/Src/read.c rm/Src/rm.c rmdir/Src/rmdir.c smpinfo/Src/smpinfo.c touch/Src/touch.c unmount/Src/unmount.c

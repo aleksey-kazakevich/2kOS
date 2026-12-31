@@ -104,10 +104,10 @@
 /* ============================================================================
 * BDL / PCM constants
 * ========================================================================== */
-/* Buffer Descriptor List — массив 32-байтных дескрипторов. */
+/* Buffer Descriptor List*/
 typedef struct {
-    UINT32 Addr;       /* физический адрес */
-    UINT16 Length;     /* размер в байтах, кратен 4 */
+    UINT32 Addr;
+    UINT16 Length;
     UINT16 Flags;      /* bit15 = IOC */
 } ATTRIBUTE(packed) Ac97BdlEntry;
 

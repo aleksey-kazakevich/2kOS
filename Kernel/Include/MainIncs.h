@@ -34,7 +34,7 @@
 #include <KObj/Keyboard.h>
 #include <Network/Dhcp.h>
 #include <Drivers/Hpet.h>
-#include <Network/Unix.h>
+#include <Network/Inet.h>
 #include <Drivers/Pci.h>
 #include <Drivers/Com.h>
 #include <Cmd/DiskMgr.h>
@@ -72,6 +72,7 @@
 #include <Fs/Fat32.h>
 #include <Cmd/User.h>
 #include <Cmd/Sudo.h>
+#include <Mem/Shm.h>
 #include <Usb/Usb.h>
 #include <Asm/Cpu.h>
 #include <Basecon.h>

@@ -125,7 +125,8 @@ UINT64 Sys2KosGetTicksHandler(VOID) {
         if (Freq == 0) return 0;
         return (Counter * 1000000ULL) / Freq;
     }
-    return GTimer.Ticks * 1000ULL;
+    UINT64 Hz = GTimer.TickHz ? GTimer.TickHz : 1000ULL;
+    return (GTimer.SchedTicks * 1000000ULL) / Hz;
 }
 
 /* ---- channel I/O ---- */

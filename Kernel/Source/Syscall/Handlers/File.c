@@ -1,9 +1,70 @@
 #include <Syscall/Internal.h>
+#include <Network/Socket.h>
 #include <Mem/Allocator.h>
+#include <Linux/Fcntl.h>
 #include <Lib/String.h>
+#include <Time/Timer.h>
 #include <Fs/FdTable.h>
+#include <KObj/Shm.h>
 #include <Fs/Pipe.h>
 #include <Return.h>
+
+STATIC EpollCtx *GEpollCtxs[256] = {0};
+STATIC SpinLock GEpollLock;
+
+/*
+ * SysShmOpenInternal — handle open() on /Device/Shm/<name>.
+ * Creates or opens a SHM KObj and installs an FD_KIND_SHM fd.
+ */
+STATIC UINT64 SysShmOpenInternal(Task *Cur, CONST CHAR *ShmName, UINT32 Flags) {
+    if (!ShmName || !ShmName[0]) return SYSCALL_ERR(EINVAL);
+
+    KObj *ShmDir = EnsureShmDir();
+    if (!ShmDir) return SYSCALL_ERR(ENOENT);
+
+    /* Check if already exists */
+    KObj *Existing = KObjFindByPathRelative(ShmDir, ShmName);
+    if (Existing) {
+        if (Flags & O_EXCL) {
+            KObjUnref(ShmDir);
+            KObjUnref(Existing);
+            return SYSCALL_ERR(EEXIST);
+        }
+        ShmBacking *B = (ShmBacking *)Existing->Private;
+        if (!B) {
+            KObjUnref(ShmDir);
+            KObjUnref(Existing);
+            return SYSCALL_ERR(ENODEV);
+        }
+        if (Flags & O_TRUNC) {
+            ShmBackingResize(B, PAGE_SIZE);
+        }
+        INT Fd = FdInstallShm(&Cur->Fds, B, Flags);
+        KObjUnref(ShmDir);
+        KObjUnref(Existing);
+        if (Fd < 0) return SYSCALL_ERR(EMFILE);
+        return (UINT64)Fd;
+    }
+
+    if (!(Flags & O_CREAT)) {
+        KObjUnref(ShmDir);
+        return SYSCALL_ERR(ENOENT);
+    }
+
+    /* Create new SHM object with default size (1 page) */
+    KObj *Obj = KObjCreateShm(ShmDir, ShmName, PAGE_SIZE);
+    KObjUnref(ShmDir);
+    if (!Obj) return SYSCALL_ERR(ENOMEM);
+
+    ShmBacking *B = (ShmBacking *)Obj->Private;
+    INT Fd = FdInstallShm(&Cur->Fds, B, Flags);
+    /* Don't KObjUnref(Obj) — it stays in the tree until unlink */
+    if (Fd < 0) {
+        KObjDestroy(Obj);
+        return SYSCALL_ERR(EMFILE);
+    }
+    return (UINT64)Fd;
+}
 
 /* ============================================================================
  * read / write / open / close / lseek / stat / getdents64
@@ -145,6 +206,10 @@ UINT64 SysOpenAtHandler(UINT64 DirFd, UINT64 PathPtr,
     INT Rc = SyscallCopyStringFromUserBounded((CONST CHAR *)PathPtr,
                                               Path, sizeof(Path));
     if (Rc != 0) return SYSCALL_ERR((UINT64)(-Rc));
+
+    if (StrnCmp(Path, "/Device/Shm/", 12) == 0) {
+        return SysShmOpenInternal(Cur, Path + 12, (UINT32)Flags);
+    }
 
     VfsInode *BaseDir;
     if ((INT)DirFd == AT_FDCWD) {
@@ -359,4 +424,397 @@ UINT64 SysGetdents64Handler(UINT64 Fd, UINT64 DirpPtr, UINT64 Count) {
 
     MemoryFree(KernelBuf);
     return Used;
+}
+
+UINT64 SysFcntlHandler(UINT64 Fd, UINT64 Cmd, UINT64 Arg) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    
+    FdEntry *E = FdGet(&Cur->Fds, (UINT32)Fd);
+    if (!E) return SYSCALL_ERR(EBADF);
+    
+    switch ((UINT32)Cmd) {
+        case F_GETFL:
+            return (UINT64)E->Flags;
+            
+        case F_SETFL:
+            E->Flags = (E->Flags & ~(O_NONBLOCK | O_APPEND)) | 
+                       ((UINT32)Arg & (O_NONBLOCK | O_APPEND));
+            return 0;
+            
+        default:
+            return SYSCALL_ERR(EINVAL);
+    }
+}
+
+UINT64 SysEpollCreateHandler(UINT64 Flags) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    
+    EpollCtx *Ctx = (EpollCtx *)MemoryAllocate(sizeof(EpollCtx));
+    if (!Ctx) return SYSCALL_ERR(ENOMEM);
+    
+    MemSet(Ctx, 0, sizeof(EpollCtx));
+    SpinLockInit(&Ctx->Lock);
+    ListInit(&Ctx->Waiters);
+    
+    UINTPTR F = SpinLockAcquireIrq(&GEpollLock);
+    INT EpollFd = -1;
+    for (INT I = 3; I < 256; I++) {
+        if (!GEpollCtxs[I]) {
+            GEpollCtxs[I] = Ctx;
+            EpollFd = I;
+            break;
+        }
+    }
+    SpinLockReleaseIrq(&GEpollLock, F);
+    
+    if (EpollFd < 0) {
+        MemoryFree(Ctx);
+        return SYSCALL_ERR(EMFILE);
+    }
+    
+    return (UINT64)EpollFd;
+}
+
+UINT64 SysEpollCtlHandler(UINT64 EpollFd, UINT64 Op, UINT64 Fd, UINT64 EventPtr) {
+    if (EpollFd < 3 || EpollFd >= 256) return SYSCALL_ERR(EBADF);
+    
+    EpollCtx *Ctx = GEpollCtxs[EpollFd];
+    if (!Ctx) return SYSCALL_ERR(EBADF);
+    
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    
+    // Verify that Fd is valid
+    FdEntry *E = FdGet(&Cur->Fds, (UINT32)Fd);
+    if (!E) return SYSCALL_ERR(EBADF);
+    
+    UINTPTR F = SpinLockAcquireIrq(&Ctx->Lock);
+    
+    switch ((UINT32)Op) {
+        case EPOLL_CTL_ADD: {
+            if (!IsUserPointer((VOID *)EventPtr)) {
+                SpinLockReleaseIrq(&Ctx->Lock, F);
+                return SYSCALL_ERR(EFAULT);
+            }
+            
+            EpollEvent UserEvent;
+            if (SyscallCopyFromUser(&UserEvent, (VOID *)EventPtr, sizeof(UserEvent)) != 0) {
+                SpinLockReleaseIrq(&Ctx->Lock, F);
+                return SYSCALL_ERR(EFAULT);
+            }
+            
+            EpollItem *It = Ctx->Items;
+            while (It) {
+                if (It->Fd == (INT)Fd) {
+                    SpinLockReleaseIrq(&Ctx->Lock, F);
+                    return SYSCALL_ERR(EEXIST);
+                }
+                It = It->Next;
+            }
+            
+            EpollItem *NewItem = (EpollItem *)MemoryAllocate(sizeof(EpollItem));
+            if (!NewItem) {
+                SpinLockReleaseIrq(&Ctx->Lock, F);
+                return SYSCALL_ERR(ENOMEM);
+            }
+            
+            NewItem->Fd = (INT)Fd;
+            NewItem->Events = UserEvent.events;
+            NewItem->Data = UserEvent.data;
+            NewItem->Next = Ctx->Items;
+            Ctx->Items = NewItem;
+            Ctx->ItemCount++;
+            break;
+        }
+        
+        case EPOLL_CTL_MOD: {
+            if (!IsUserPointer((VOID *)EventPtr)) {
+                SpinLockReleaseIrq(&Ctx->Lock, F);
+                return SYSCALL_ERR(EFAULT);
+            }
+            
+            EpollEvent UserEvent;
+            if (SyscallCopyFromUser(&UserEvent, (VOID *)EventPtr, sizeof(UserEvent)) != 0) {
+                SpinLockReleaseIrq(&Ctx->Lock, F);
+                return SYSCALL_ERR(EFAULT);
+            }
+            
+            EpollItem *It = Ctx->Items;
+            while (It) {
+                if (It->Fd == (INT)Fd) {
+                    It->Events = UserEvent.events;
+                    It->Data = UserEvent.data;
+                    SpinLockReleaseIrq(&Ctx->Lock, F);
+                    return 0;
+                }
+                It = It->Next;
+            }
+            
+            SpinLockReleaseIrq(&Ctx->Lock, F);
+            return SYSCALL_ERR(ENOENT);
+        }
+        
+        case EPOLL_CTL_DEL: {
+            EpollItem **Prev = &Ctx->Items;
+            EpollItem *It = Ctx->Items;
+            
+            while (It) {
+                if (It->Fd == (INT)Fd) {
+                    *Prev = It->Next;
+                    MemoryFree(It);
+                    Ctx->ItemCount--;
+                    SpinLockReleaseIrq(&Ctx->Lock, F);
+                    return 0;
+                }
+                Prev = &It->Next;
+                It = It->Next;
+            }
+            
+            SpinLockReleaseIrq(&Ctx->Lock, F);
+            return SYSCALL_ERR(ENOENT);
+        }
+        
+        default:
+            SpinLockReleaseIrq(&Ctx->Lock, F);
+            return SYSCALL_ERR(EINVAL);
+    }
+    
+    SpinLockReleaseIrq(&Ctx->Lock, F);
+    return 0;
+}
+
+UINT64 SysPollHandler(UINT64 FdsPtr, UINT64 Nfds, UINT64 Timeout) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    if (!IsUserPointer((VOID *)FdsPtr)) return SYSCALL_ERR(EFAULT);
+    if (Nfds == 0) return 0;
+    if (Nfds > 1024) return SYSCALL_ERR(EINVAL);
+    
+    PollFd *UserFds = (PollFd *)FdsPtr;
+    PollFd *KernelFds = (PollFd *)MemoryAllocate(Nfds * sizeof(PollFd));
+    if (!KernelFds) return SYSCALL_ERR(ENOMEM);
+    
+    if (SyscallCopyFromUser(KernelFds, UserFds, Nfds * sizeof(PollFd)) != 0) {
+        MemoryFree(KernelFds);
+        return SYSCALL_ERR(EFAULT);
+    }
+    
+    UINT64 StartTime = TimerTicks();
+    UINT64 TimeoutTicks = (Timeout == (UINT64)-1) ? 0 : TimerMsToTicks((UINT32)Timeout);
+    
+    while (1) {
+        INT ReadyCount = 0;
+        
+        for (UINT32 I = 0; I < Nfds; I++) {
+            KernelFds[I].revents = 0;
+            
+            if (KernelFds[I].fd < 0) continue;
+            
+            FdEntry *E = FdGet(&Cur->Fds, (UINT32)KernelFds[I].fd);
+            if (!E) {
+                KernelFds[I].revents = POLLNVAL;
+                ReadyCount++;
+                continue;
+            }
+            
+            BOOL Readable = FALSE;
+            BOOL Writable = FALSE;
+            
+            if (E->Kind == FD_KIND_SOCKET) {
+                Socket *S = E->Sock;
+                if (S && S->Ops) {
+                    if (S->Ops->PollRead && (KernelFds[I].events & POLLIN)) {
+                        Readable = S->Ops->PollRead(S);
+                    }
+                    if (S->Ops->PollWrite && (KernelFds[I].events & POLLOUT)) {
+                        Writable = S->Ops->PollWrite(S);
+                    }
+                }
+            } else if (E->Kind == FD_KIND_PIPE) {
+				if (E->PipeEnd && E->PipeEnd->P) {
+					Pipe *P = E->PipeEnd->P;
+
+		       		UINTPTR PF = SpinLockAcquireIrq(&P->Lock);
+
+					if (KernelFds[I].events & POLLIN) {
+						if (E->PipeEnd->IsReader) {
+						    Readable = (P->Count > 0);
+						}
+					}
+					if (KernelFds[I].events & POLLOUT) {
+						if (!E->PipeEnd->IsReader) {
+						    Writable = (P->Count < P->Capacity) && (P->ReadOpen > 0);
+						}
+					}
+					if (E->PipeEnd->IsReader && P->WriteOpen == 0) {
+						KernelFds[I].revents |= POLLHUP;
+					}
+
+					SpinLockReleaseIrq(&P->Lock, PF);
+				}
+			} else if (E->Kind == FD_KIND_VFS) {
+                Readable = TRUE;
+                Writable = TRUE;
+            }
+            
+            if (Readable)  KernelFds[I].revents |= POLLIN;
+            if (Writable)  KernelFds[I].revents |= POLLOUT;
+            
+            if (KernelFds[I].revents != 0) ReadyCount++;
+        }
+
+        if (ReadyCount > 0) {
+            if (SyscallCopyToUser(UserFds, KernelFds, Nfds * sizeof(PollFd)) != 0) {
+                MemoryFree(KernelFds);
+                return SYSCALL_ERR(EFAULT);
+            }
+            MemoryFree(KernelFds);
+            return (UINT64)ReadyCount;
+        }
+        
+		if (Timeout != (UINT64)-1) {
+			UINT64 Now = TimerTicks();
+			if (Now >= StartTime && (Now - StartTime) >= TimeoutTicks) {
+				MemoryFree(KernelFds);
+				return 0;
+			}
+		}
+        
+        TimerSleep(1);
+    }
+}
+
+UINT64 SysEpollWaitHandler(UINT64 EpollFd, UINT64 EventsPtr, 
+                           UINT64 MaxEvents, UINT64 Timeout) {
+    if (EpollFd < 3 || EpollFd >= 256) return SYSCALL_ERR(EBADF);
+    
+    EpollCtx *Ctx = GEpollCtxs[EpollFd];
+    if (!Ctx) return SYSCALL_ERR(EBADF);
+    
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    
+    if (!IsUserPointer((VOID *)EventsPtr)) return SYSCALL_ERR(EFAULT);
+    if (MaxEvents == 0 || MaxEvents > 1024) return SYSCALL_ERR(EINVAL);
+    
+    EpollEvent *UserEvents = (EpollEvent *)EventsPtr;
+    EpollEvent *KernelEvents = (EpollEvent *)MemoryAllocate(MaxEvents * sizeof(EpollEvent));
+    if (!KernelEvents) return SYSCALL_ERR(ENOMEM);
+    
+    UINT64 StartTime = TimerTicks();
+    UINT64 TimeoutTicks = (Timeout == (UINT64)-1) ? 0 : TimerMsToTicks((UINT32)Timeout);
+    
+    while (1) {
+        UINT32 ReadyCount = 0;
+        
+        UINTPTR F = SpinLockAcquireIrq(&Ctx->Lock);
+        
+        EpollItem *It = Ctx->Items;
+        while (It && ReadyCount < MaxEvents) {
+            FdEntry *E = FdGet(&Cur->Fds, (UINT32)It->Fd);
+            if (!E) {
+                It = It->Next;
+                continue;
+            }
+            
+            UINT32 Revents = 0;
+            
+            if (E->Kind == FD_KIND_SOCKET && E->Sock && E->Sock->Ops) {
+                if ((It->Events & EPOLLIN) && E->Sock->Ops->PollRead &&
+                    E->Sock->Ops->PollRead(E->Sock)) {
+                    Revents |= EPOLLIN;
+                }
+                if ((It->Events & EPOLLOUT) && E->Sock->Ops->PollWrite &&
+                    E->Sock->Ops->PollWrite(E->Sock)) {
+                    Revents |= EPOLLOUT;
+                }
+			} else if (E->Kind == FD_KIND_PIPE) {
+				if (E->PipeEnd && E->PipeEnd->P) {
+					Pipe *P = E->PipeEnd->P;
+
+					UINTPTR PF = SpinLockAcquireIrq(&P->Lock);
+
+					if ((It->Events & EPOLLIN) && E->PipeEnd->IsReader) {
+						if (P->Count > 0) {
+						    Revents |= EPOLLIN;
+						}
+					}
+					if ((It->Events & EPOLLOUT) && !E->PipeEnd->IsReader) {
+						if (P->Count < P->Capacity && P->ReadOpen > 0) {
+						    Revents |= EPOLLOUT;
+						}
+					}
+					// EPOLLHUP
+					if (E->PipeEnd->IsReader && P->WriteOpen == 0) {
+						Revents |= EPOLLHUP;
+					}
+
+					SpinLockReleaseIrq(&P->Lock, PF);
+				}
+			} else if (E->Kind == FD_KIND_VFS) {
+                Revents = It->Events & (EPOLLIN | EPOLLOUT);
+            }
+            
+            if (Revents != 0) {
+                KernelEvents[ReadyCount].events = Revents;
+                KernelEvents[ReadyCount].data = It->Data;
+                ReadyCount++;
+            }
+            
+            It = It->Next;
+        }
+        
+        SpinLockReleaseIrq(&Ctx->Lock, F);
+        
+        if (ReadyCount > 0) {
+            if (SyscallCopyToUser(UserEvents, KernelEvents, 
+                                  ReadyCount * sizeof(EpollEvent)) != 0) {
+                MemoryFree(KernelEvents);
+                return SYSCALL_ERR(EFAULT);
+            }
+            MemoryFree(KernelEvents);
+            return (UINT64)ReadyCount;
+        }
+        
+		if (Timeout != (UINT64)-1) {
+			UINT64 Now = TimerTicks();
+			if (Now >= StartTime && (Now - StartTime) >= TimeoutTicks) {
+				MemoryFree(KernelEvents);
+				return 0;
+			}
+		}
+        
+        TimerSleep(1);
+    }
+}
+
+/* ============================================================================
+ * ftruncate(2) — Linux syscall 77
+ *
+ * For FD_KIND_SHM: resize the ShmBacking.
+ * For VFS files: not supported yet (ENOSYS).
+ * ========================================================================== */
+UINT64 SysFtruncateHandler(UINT64 Fd, UINT64 Length) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+
+    FdEntry *E = FdGet(&Cur->Fds, (UINT32)Fd);
+    if (!E) return SYSCALL_ERR(EBADF);
+
+    if (E->Kind == FD_KIND_SHM) {
+        if (!(E->Flags & O_WRONLY) && !(E->Flags & O_RDWR))
+            return SYSCALL_ERR(EINVAL);
+        if (Length > (UINT64)SHM_MAX_PAGES * PAGE_SIZE)
+            return SYSCALL_ERR(EFBIG);
+        ShmBacking *Shm = E->Shm;
+        if (!Shm) return SYSCALL_ERR(EBADF);
+        INT Rc = ShmBackingResize(Shm, (UINT32)Length);
+        if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+        return 0;
+    }
+
+    /* VFS file ftruncate — not implemented yet */
+    return SYSCALL_ERR(ENOSYS);
 }

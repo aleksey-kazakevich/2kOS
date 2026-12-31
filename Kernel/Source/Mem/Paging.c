@@ -704,7 +704,7 @@ INT PagingCopyFromUser(UINT64 *RootTable, VOID *Dest, UINT64 Src, USIZE Size) {
         USIZE  Chunk = (USIZE)(R.PageSize - Off);
         if (Chunk > Left) Chunk = Left;
 
-        MemCpy(D, (CONST VOID*)PhysToVirt(R.Phys), Chunk);
+        MemCpy(D, (CONST VOID *)PhysToVirt(R.Phys), Chunk);
 
         D    += Chunk;
         Cur  += Chunk;

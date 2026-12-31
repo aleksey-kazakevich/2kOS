@@ -41,11 +41,7 @@ UINT32 TimerTicksPerMs(VOID);
 UINT64 TimerTscFreq(VOID);
 
 STATIC INLINE UINT64 TimerMsToTicks(UINT32 Ms) {
-    UINT32 Tpm = TimerTicksPerMs();
-    if (Tpm == 0) {
-        Tpm = 1;
-    }
-    return (UINT64)Ms * Tpm;
+    return ((UINT64)Ms * (UINT64)TimerFreq()) / 1000ULL;
 }
 
 VOID TimerDelayInit(VOID);

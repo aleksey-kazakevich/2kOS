@@ -563,7 +563,7 @@ STATIC INT VfsMountExInternal(CONST char *FsName, Disk *Dev,
         if (Already) return -1;
     }
 
-    /* FS detection ... (без изменений) */
+    /* FS detection */
     CONST CHAR *RealFsName = NULLPTR;
     if (!FsName || FsName[0] == '\0' || StrCaseCmp(FsName, "auto") == 0) {
         RealFsName = VfsDetectFilesystemAt(Dev, StartLba);

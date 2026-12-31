@@ -118,7 +118,7 @@ VOID PipeEndDestroy(PipeEnd *End) {
 }
 
 /* ============================================================================
- * Read — FIX: правильный паттерн ожидания (как в Linux wait_event)
+ * Read
  * ========================================================================== */
 INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
              UINT32 *OutRead, UINT32 Flags) {
@@ -150,19 +150,15 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
             PipeWaitEntry Waiter;
             Waiter.Task = GetCurrentTask();
             Waiter.Next = NULLPTR;
-            PipeAddReaderWaiter(P, &Waiter);
             
-            Task *Cur = GetCurrentTask();
-            Cur->State = TASK_BLOCKED;
+            PipeAddReaderWaiter(P, &Waiter);
             
             SpinLockReleaseIrq(&P->Lock, F);
 
-            LocalInterruptsEnable();
-            asm VOLATILE("sti; hlt; cli" ::: "memory");
-            
+            TaskBlock(); 
+
             F = SpinLockAcquireIrq(&P->Lock);
             PipeRemoveReaderWaiter(P, &Waiter);
-            Cur->State = TASK_RUNNING;
         }
 
         UINT32 ToCopy = Size - Total;
@@ -183,8 +179,8 @@ INT PipeRead(PipeEnd *End, VOID *Buf, UINT32 Size,
         PipeWakeWriters(P);
 
         SpinLockReleaseIrq(&P->Lock, F);
-
-        break;
+        
+        break; 
     }
 
     *OutRead = Total;
@@ -230,8 +226,7 @@ INT PipeWrite(PipeEnd *End, CONST VOID *Buf, UINT32 Size,
             
             SpinLockReleaseIrq(&P->Lock, F);
 
-            LocalInterruptsEnable();
-            asm VOLATILE("sti; hlt; cli" ::: "memory");
+            TaskBlock(); 
             
             F = SpinLockAcquireIrq(&P->Lock);
             PipeRemoveWriterWaiter(P, &Waiter);

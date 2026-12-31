@@ -355,7 +355,7 @@ INT NetworkInit(VOID) {
     DnsInit();
     DhcpSubsystemInit();
 #ifdef CONFIG_NET_SOCKET
-    UnixInit();                     /* FIX: реестр AF_UNIX не инициализировался */
+    UnixInit();
 #endif
 #ifdef CONFIG_NET_LOOPBACK
     LoopbackInit();

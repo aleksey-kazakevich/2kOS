@@ -109,11 +109,11 @@ STATIC INLINE BOOL CheckInterruptStatus(VOID) {
 STATIC INLINE VOID AsmFlushCacheRange(VOID *Addr, UINTN Size) {
     UINT8 *P = (UINT8 *)Addr;
     while (Size > 0) {
-        __builtin_ia32_clflush(P);
+        __asm__ volatile("clflush (%0)" :: "r"(P) : "memory");
         P += 64;
         Size -= (Size >= 64) ? 64 : Size;
     }
-    __builtin_ia32_sfence();
+    __asm__ volatile("sfence" ::: "memory");
 }
 
 STATIC INLINE UINTPTR SaveFlags(VOID) {

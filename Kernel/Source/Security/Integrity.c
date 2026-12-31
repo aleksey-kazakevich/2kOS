@@ -157,7 +157,6 @@ STATIC INT IntegrityCheckOneChunk(UINT32 Index) {
 
     IntegrityChunk *C = &GChunks[Index];
 
-    /* canary check — если Magic испорчен, значит .bss перекрыт */
     if (C->Magic != INTEGRITY_CHUNK_MAGIC) {
         ComDevice *Com = IntegrityCom();
         if (Com) {
@@ -179,7 +178,6 @@ STATIC INT IntegrityCheckOneChunk(UINT32 Index) {
                       Index, C->Addr, C->Length);
             DumpHex8(Com, "  exp:", C->Expected);
             DumpHex8(Com, "  act:", Actual);
-            /* показать первые 8 байт из памяти */
             ComPrintf(Com, "  mem:");
             for (UINT32 K = 0; K < 8; K++)
                 ComPrintf(Com, " %02x", *(VOLATILE UINT8 *)(C->Addr + K));

@@ -1,6 +1,7 @@
 #include <Network/Socket.h>
 #include <Mem/Allocator.h>
 #include <Network/Unix.h>
+#include <Network/Inet.h>
 #include <Lib/String.h>
 #include <Fs/FdTable.h>
 #include <Return.h>
@@ -8,8 +9,8 @@
 
 Socket *SocketCreate(SocketDomain Dom, SocketType Type) {
 #ifdef CONFIG_NET_SOCKET
-    if (Dom != AF_UNIX) return NULLPTR;
     if (Type != SOCK_STREAM && Type != SOCK_DGRAM) return NULLPTR;
+
     Socket *S = (Socket *)MemoryAllocate(sizeof(Socket));
     if (!S) return NULLPTR;
     MemSet(S, 0, sizeof(Socket));
@@ -20,7 +21,19 @@ Socket *SocketCreate(SocketDomain Dom, SocketType Type) {
     SpinLockInit(&S->Lock);
     ListInit(&S->Waiters);
     ListInit(&S->Pending);
-    if (UnixSocketSetup(S) != SUCCESS) {
+
+    INT Rc;
+    if (Dom == AF_UNIX) {
+        extern INT UnixSocketSetup(Socket *S);
+        Rc = UnixSocketSetup(S);
+    } else if (Dom == AF_INET) {
+        extern INT InetSocketSetup(Socket *S);
+        Rc = InetSocketSetup(S);
+    } else {
+        MemoryFree(S);
+        return NULLPTR;
+    }
+    if (Rc != SUCCESS) {
         MemoryFree(S);
         return NULLPTR;
     }
@@ -109,5 +122,15 @@ Socket *FdGetSocket(FdTable *T, UINT32 Fd) {
 #else
     (VOID)T; (VOID)Fd;
     return NULLPTR;
+#endif
+}
+
+INT SocketGetSockName(Socket *S, VOID *Addr, USIZE *AddrLen) {
+#ifdef CONFIG_NET_SOCKET
+    if (!S || !S->Ops || !S->Ops->GetSockName) return -ENOTSOCK;
+    return S->Ops->GetSockName(S, Addr, AddrLen);
+#else
+    (VOID)S; (VOID)Addr; (VOID)AddrLen;
+    return -ENOSYS;
 #endif
 }

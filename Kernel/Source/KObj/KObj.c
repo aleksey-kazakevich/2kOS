@@ -5,6 +5,7 @@
 #include <Scheduler.h>
 #include <KObj/KObj.h>
 #include <SpinLock.h>
+#include <KObj/Shm.h>
 #include <Return.h>
 
 STATIC KObj *GObjRoot = NULLPTR;

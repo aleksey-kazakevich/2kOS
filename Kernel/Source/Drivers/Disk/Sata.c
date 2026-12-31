@@ -623,7 +623,7 @@ STATIC INT SataAtapiPacketEx(SataPort *Port, const UINT8 *Cdb,
     UINT32 ByteCount = ReadBytes ? ReadBytes : WriteBytes;
     if (ByteCount > 0xFFFF) ByteCount = 0xFFFF;
 
-    // Защита от переполнения 4К буфера
+    // Protection against 4K buffer overflow
     if (ByteCount > PAGE_SIZE) {
         SATA_DEBUG_ERROR("atapi: ByteCount %u exceeds page size\n", ByteCount);
         return INCORRECT_VALUE;
@@ -846,8 +846,6 @@ INT SataAtapiReadSectors(SataPort *Port, UINT64 Lba, UINT32 Count, VOID *Buffer)
     UINT32 Remaining = Count;
 
     while (Remaining > 0) {
-        // Читаем строго по 1 сектору. 1 сектор (2048) влезает в 4К буфер.
-        // Если SectorSize = 4096, то тоже 1 сектор (4096), что впритык.
         UINT16 ThisCount = 1;
 
         UINT8 Cdb[12];
@@ -865,7 +863,7 @@ INT SataAtapiReadSectors(SataPort *Port, UINT64 Lba, UINT32 Count, VOID *Buffer)
         INT Rc = SataAtapiPacketEx(Port, Cdb, BytesThis, Out, 0, NULLPTR);
         if (Rc != SUCCESS) {
             SataAtapiRequestSense(Port);
-            // Одна повторная попытка
+
             Rc = SataAtapiPacketEx(Port, Cdb, BytesThis, Out, 0, NULLPTR);
             if (Rc != SUCCESS) return Rc;
         }
@@ -1067,7 +1065,7 @@ STATIC SataPort* SataPortInit(INT PortNum, HbaPort* PortRegs, HbaMem* Hba) {
 // ==================== INIT ====================
 
 STATIC PciDevice *SataFindAhci(VOID) {
-    /* Known AHCI controllers, включая embedded в LPC */
+    /* Known AHCI controllers */
     STATIC const struct {
         UINT16 Vid, Did;
     } Known[] = {
@@ -1197,13 +1195,10 @@ INT SataPortRead(SataPort *Port, UINT64 Lba, UINT32 Count, VOID *Buffer) {
         return SataAtapiReadSectors(Port, Lba, Count, Buffer);
     }
 
-    // ОРИГИНАЛЬНЫЙ КОД ДЛЯ ATA (без изменений)
     UINT32 SectorSize = Port->SectorSize;
     UINT8* BufPtr = (UINT8*)Buffer;
-    UINT64 Remaining = (Count + 8 - 1) / 8; // Сколько раз читать по 8 секторов? 
+    UINT64 Remaining = (Count + 8 - 1) / 8;
 
-    // Примечание: в оригинале было Remaining = Count; и цикл while (Remaining > 0) с SectorsThis = 8.
-    // Я восстанавливаю ровно оригинальную логику, чтобы не сломать чтение.
     UINT64 RemainingSectors = Count;
     
     while (RemainingSectors > 0) {
@@ -1245,7 +1240,6 @@ INT SataPortWrite(SataPort *Port, UINT64 Lba, UINT32 Count, const VOID *Buffer) 
         RETURN(NOT_SUPPORTED);
     }
 
-    // ОРИГИНАЛЬНЫЙ КОД ДЛЯ ATA (без изменений)
     UINT32 SectorSize = Port->SectorSize;
     const UINT8* BufPtr = (const UINT8*)Buffer;
     UINT64 RemainingSectors = Count;

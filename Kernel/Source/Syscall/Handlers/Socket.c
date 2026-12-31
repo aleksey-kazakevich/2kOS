@@ -9,9 +9,15 @@ UINT64 SysSocketHandler(UINT64 Domain, UINT64 Type, UINT64 Proto) {
     (VOID)Proto;
     Task *Cur = GetCurrentTask();
     if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
-    if (Domain != AF_UNIX) return SYSCALL_ERR(EAFNOSUPPORT);
+
+    if (Domain != AF_UNIX && Domain != AF_INET)
+        return SYSCALL_ERR(EAFNOSUPPORT);
+    if (Type != SOCK_STREAM && Type != SOCK_DGRAM)
+        return SYSCALL_ERR(EINVAL);
+
     Socket *S = SocketCreate((SocketDomain)Domain, (SocketType)Type);
     if (!S) return SYSCALL_ERR(ENOMEM);
+
     INT Fd = FdInstallSocket(&Cur->Fds, S, O_RDWR);
     if (Fd < 0) { SocketUnref(S); return SYSCALL_ERR(EMFILE); }
     return (UINT64)Fd;
@@ -138,4 +144,51 @@ UINT64 SysAcceptHandler(UINT64 Fd, UINT64 AddrPtr, UINT64 AddrLenPtr) {
     INT NewFd = FdInstallSocket(&Cur->Fds, NewSock, O_RDWR);
     if (NewFd < 0) { SocketUnref(NewSock); return SYSCALL_ERR(EMFILE); }
     return (UINT64)NewFd;
+}
+
+UINT64 SysGetsocknameHandler(UINT64 Fd, UINT64 AddrPtr, UINT64 AddrLenPtr) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(EBADF);
+
+    Socket *S = FdGetSocket(&Cur->Fds, (UINT32)Fd);
+    if (!S) return SYSCALL_ERR(ENOTSOCK);
+
+    if (!IsUserPointer((VOID *)AddrPtr) ||
+        !IsUserPointer((VOID *)AddrLenPtr))
+        return SYSCALL_ERR(EFAULT);
+
+    UINT32 AddrLen = 0;
+    if (SyscallCopyFromUser(&AddrLen, (CONST VOID *)AddrLenPtr,
+                            sizeof(AddrLen)) != 0)
+        return SYSCALL_ERR(EFAULT);
+
+    if (AddrLen == 0) return SYSCALL_ERR(EINVAL);
+    if (AddrLen > 256) AddrLen = 256;   /* sanity cap */
+
+    UINT8 *KernAddr = (UINT8 *)MemoryAllocate(AddrLen);
+    if (!KernAddr) return SYSCALL_ERR(ENOMEM);
+    MemSet(KernAddr, 0, AddrLen);
+
+    USIZE OutLen = AddrLen;
+    INT Rc = SocketGetSockName(S, KernAddr, &OutLen);
+    if (Rc < 0) {
+        MemoryFree(KernAddr);
+        return SYSCALL_ERR((UINT64)(-Rc));
+    }
+
+    UINT32 ActualLen = (UINT32)OutLen;
+    if (ActualLen > AddrLen) ActualLen = AddrLen;
+
+    if (SyscallCopyToUser((VOID *)AddrPtr, KernAddr, ActualLen) != 0) {
+        MemoryFree(KernAddr);
+        return SYSCALL_ERR(EFAULT);
+    }
+    if (SyscallCopyToUser((VOID *)AddrLenPtr, &ActualLen,
+                          sizeof(ActualLen)) != 0) {
+        MemoryFree(KernAddr);
+        return SYSCALL_ERR(EFAULT);
+    }
+
+    MemoryFree(KernAddr);
+    return 0;
 }
