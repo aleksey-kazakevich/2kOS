@@ -5,7 +5,7 @@
 ## Key Architectural Concepts
 
 * **Real Hardware Ready:** Built and tested directly on physical `x86_64` hardware (including low-end netbooks and legacy systems), not just inside virtual machines.
-* **Ultra-Low Memory Footprint:** Runs with minimal RAM overhead — around **40 MB of RAM** (measured on v0.5.2), making it well-suited for constrained hardware.
+* **Ultra-Low Memory Footprint:** Runs with minimal RAM overhead — around **40 MB of RAM** (measured on v0.5.1), making it well-suited for constrained hardware.
 * **Hybrid Kernel Design:** Combines a monolithic core with modular subsystems and clean internal interfaces.
 * **Linux Binary & ABI Compatibility:** Implements a native `x86_64` Linux-compatible system call interface, allowing standard statically linked user-space programs to run on top of the kernel.
 * **NT-Inspired Kernel Object Namespace:** Manages system resources, devices, and IPC primitives through a structured kernel object hierarchy (such as `\Device\...`).
