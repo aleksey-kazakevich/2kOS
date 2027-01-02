@@ -1,5 +1,6 @@
 #include <Drivers/Ps2/Ps2Keyboard.h>
 #include <Drivers/Ps2/Ps2Mouse.h>
+#include <KObj/InputBuffer.h>
 #include <Drivers/Ps2/Ps2.h>
 #include <Asm/Hypervisor.h>
 #include <Lib/String.h>
@@ -476,6 +477,20 @@ VOID Ps2KeyboardHandleIRQ(VOID) {
 
     HalIrqEoi();
     Ps2KeyboardDispatchEvents();
+
+    KeyEvent Event;
+    if (Ps2KeyboardPollEvent(&Event)) {
+        InputEvent IE;
+        MemSet(&IE, 0, sizeof(IE));
+        IE.Device    = INPUT_DEV_KEYBOARD;
+        IE.Type      = Event.State == KEY_STATE_PRESSED
+                       ? INPUT_EVENT_KEY_DOWN : INPUT_EVENT_KEY_UP;
+        IE.KeyCode   = Event.ScanCode;
+        IE.Modifiers = Event.Modifiers;
+        IE.Timestamp = TimerTicks();
+        InputBufferPush(&IE);
+    }
+
     Ps2MouseDispatchEvents();
 }
 

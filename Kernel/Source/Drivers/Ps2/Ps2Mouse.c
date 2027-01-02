@@ -1,5 +1,6 @@
 #include <Drivers/Ps2/Ps2Keyboard.h>
 #include <Drivers/Ps2/Ps2Mouse.h>
+#include <KObj/InputBuffer.h>
 #include <Drivers/Ps2/Ps2.h>
 #include <Lib/String.h>
 #include <Time/Timer.h>
@@ -500,6 +501,34 @@ VOID Ps2MouseHandleIRQ(VOID) {
 
     HalIrqEoi();
     Ps2MouseDispatchEvents();
+
+	MouseEvent Ev;
+	while (MouseQueuePop(&Ev)) {
+		InputEvent IE;
+		MemSet(&IE, 0, sizeof(IE));
+		IE.Device    = INPUT_DEV_MOUSE;
+		IE.KeyCode   = (Ev.LeftButton ? 1 : 0) |
+		               (Ev.RightButton ? 2 : 0) |
+		               (Ev.MiddleButton ? 4 : 0);
+		IE.X         = Ev.DeltaX;
+		IE.Y         = Ev.DeltaY;
+		IE.Delta     = Ev.DeltaZ;
+		IE.Timestamp = TimerTicks();
+
+		if (Ev.LeftButton && !GMouse.MouseState.LeftButton)
+		    IE.Type = INPUT_EVENT_MOUSE_DOWN;
+		else if (!Ev.LeftButton && GMouse.MouseState.LeftButton)
+		    IE.Type = INPUT_EVENT_MOUSE_UP;
+		else if (Ev.DeltaX != 0 || Ev.DeltaY != 0)
+		    IE.Type = INPUT_EVENT_MOUSE_MOVE;
+		else if (Ev.DeltaZ != 0)
+		    IE.Type = INPUT_EVENT_MOUSE_WHEEL;
+		else
+		    continue;  /* no meaningful change */
+
+		InputBufferPush(&IE);
+	}
+
     Ps2KeyboardDispatchEvents();
 }
 

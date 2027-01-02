@@ -1,4 +1,5 @@
 #include <Syscall/Internal.h>
+#include <KObj/InputBuffer.h>
 #include <Drivers/Power.h>
 #include <Mem/Allocator.h>
 #include <Drivers/Hpet.h>
@@ -313,4 +314,20 @@ UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size) {
     }
     MemoryFree(Buf);
     return (UINT64)Got;
+}
+
+UINT64 Sys2kosInputSubscribeHandler(UINT64 DeviceMask, UINT64 Flags) {
+    Task *Cur = GetCurrentTask();
+    if (!Cur || !Cur->IsUser) return SYSCALL_ERR(EPERM);
+    INT Rc = InputSubscribe((UINT32)DeviceMask, (UINT32)Flags);
+    if (Rc < 0) return SYSCALL_ERR((UINT64)(-Rc));
+    return 0;
+}
+
+UINT64 Sys2kosInputUnsubscribeHandler(UINT64 Unused) {
+    (VOID)Unused;
+    Task *Cur = GetCurrentTask();
+    if (!Cur) return SYSCALL_ERR(ESRCH);
+    InputUnsubscribeAllForTask(Cur);
+    return 0;
 }

@@ -1,4 +1,5 @@
 #include <Drivers/Irq/Apic/Apic.h>
+#include <KObj/InputBuffer.h>
 #include <Mem/Allocator.h>
 #include <Mem/PhysAlloc.h>
 #include <Time/Timer.h>
@@ -142,7 +143,7 @@ VOID FreeTaskResources(Task *T) {
     }
 
     SignalFreeTask(T);
-
+    InputUnsubscribeAllForTask(T);
     FdTableCloseAll(&T->Fds);
 
     if (T->KernelStack) FreeKernelStack(T->KernelStack, T->KernelStackSize);

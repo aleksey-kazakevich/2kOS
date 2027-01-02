@@ -140,20 +140,18 @@ UINT64 Sys2KosGdlHandler(UINT64 Cmd, UINT64 A1, UINT64 A2, UINT64 A3,
         return 0;
     }
 
-    case GDL_CMD_SET_LAYER_POS: {
-        GdlLayer *L = GdlLayerOf((UINT32)A1);
-        if (!L) return SYSCALL_ERR(EINVAL);
-        GdlSetLayerZIndex(L, (INT32)A2);
-        GdlPresent(TRUE);
-        return 0;
-    }
+	case GDL_CMD_SET_LAYER_POS: {
+		GdlLayer *L = GdlLayerOf((UINT32)A1);
+		if (!L) return SYSCALL_ERR(EINVAL);
+		GdlSetLayerPosition(L, (INT32)A2, (INT32)A3);
+		return 0;
+	}
 
     case GDL_CMD_SET_LAYER_VIS: {
         GdlLayer *L = GdlLayerOf((UINT32)A1);
         if (!L) return SYSCALL_ERR(EINVAL);
         if (A2) GdlEnableLayer(L);
         else    GdlDisableLayer(L);
-        GdlPresent(TRUE);
         return 0;
     }
 
@@ -162,7 +160,6 @@ UINT64 Sys2KosGdlHandler(UINT64 Cmd, UINT64 A1, UINT64 A2, UINT64 A3,
         if (!L) return SYSCALL_ERR(EINVAL);
         INT Rc = GdlResizeLayer(L, (UINT32)A2, (UINT32)A3);
         if (Rc != SUCCESS) return SYSCALL_ERR(EIO);
-        GdlPresent(TRUE);
         return 0;
     }
 

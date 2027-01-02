@@ -199,6 +199,8 @@
 #define SYS_2KOS_SMPINFO       1124
 #define SYS_2KOS_MEMINFO       1125
 #define SYS_2KOS_SMBIOS_MEM    1126
+#define SYS_2KOS_INPUT_SUBSCRIBE 1127
+#define SYS_2KOS_INPUT_UNSUBSCRIBE 1128
 #define SYS_2KOS_GETPWUID      1130
 #define SYS_2KOS_GETPWNAM      1131
 #define SYS_2KOS_CHECKPASS     1132
@@ -611,6 +613,9 @@ UINT64 Sys2KosClipboardGetHandler(UINT64 BufPtr, UINT64 Size);
 
 UINT64 Sys2KosMemInfoHandler(UINT64 BufPtr, UINT64 Size);
 UINT64 Sys2KosSmbiosMemHandler(UINT64 BufPtr, UINT64 Size);
+
+UINT64 Sys2kosInputSubscribeHandler(UINT64 DeviceMask, UINT64 Flags);
+UINT64 Sys2kosInputUnsubscribeHandler(UINT64 Unused);
 
 UINT64 SysRtSigactionHandler(UINT64, UINT64, UINT64, UINT64);
 UINT64 SysRtSigprocmaskHandler(UINT64, UINT64, UINT64, UINT64);

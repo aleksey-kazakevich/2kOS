@@ -38,6 +38,8 @@ LIMINE_CONF  = TOOLS_DIR / "limine.conf"
 ISO_BIOS_NAME = "2kOS-B.iso"
 ISO_UEFI_NAME = "2kOS-U.iso"
 
+
+
 # ═══════════════════════════════════════════════════════════════
 # COLORS & PRETTY PRINTING
 # ═══════════════════════════════════════════════════════════════
@@ -306,9 +308,19 @@ def generate_limine_conf(built_apps):
         f"    cmdline: {cfg['cmdline']}",
         "",
     ]
+    
+    startup_path = TOOLS_DIR / "STARTUP"
+    if startup_path.exists():
+        lines.append(f"    module_path: boot():/STARTUP")
+        lines.append(f"    module_string: STARTUP")
+        lines.append("")
+        ok(f"STARTUP module will be included")
+    else:
+        info("No STARTUP file found, skipping")
+    
     for app_name, _ in built_apps:
-        lines.append(f"    module_path: boot():/apps/{app_name}")
-        lines.append(f"    module_string: {app_name}")
+        lines.append(f"    module_path: boot():/apps/app_{app_name}")
+        lines.append(f"    module_string: app_{app_name}")
     lines.append("")
 
     LIMINE_CONF.parent.mkdir(parents=True, exist_ok=True)
@@ -552,11 +564,18 @@ def prepare_iso_root_bios(iso_root, built_apps):
         return False
     shutil.copy2(kernel_src, iso_root / "kernel")
 
+    startup_src = TOOLS_DIR / "STARTUP"
+    if startup_src.exists():
+        shutil.copy2(startup_src, iso_root / "STARTUP")
+        ok(f"Copied STARTUP to ISO root")
+    else:
+        info("No STARTUP file found, skipping")
+
     if built_apps:
         apps_dir = iso_root / "apps"
         apps_dir.mkdir(parents=True, exist_ok=True)
         for app_name, app_path in built_apps:
-            shutil.copy2(app_path, apps_dir / app_name)
+            shutil.copy2(app_path, apps_dir / f"app_{app_name}")
     return True
 
 def prepare_iso_root_uefi(iso_root, built_apps):
@@ -584,11 +603,16 @@ def prepare_iso_root_uefi(iso_root, built_apps):
     boot_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(uefi_cd_bin, boot_dir / "limine-uefi-cd.bin")
 
+    startup_src = TOOLS_DIR / "STARTUP"
+    if startup_src.exists():
+        shutil.copy2(startup_src, iso_root / "STARTUP")
+        ok(f"Copied STARTUP to ISO root")
+
     if built_apps:
         apps_dir = iso_root / "apps"
         apps_dir.mkdir(parents=True, exist_ok=True)
         for app_name, app_path in built_apps:
-            shutil.copy2(app_path, apps_dir / app_name)
+            shutil.copy2(app_path, apps_dir / f"app_{app_name}")
     return True
 
 def create_iso_bios(iso_root, iso_path):

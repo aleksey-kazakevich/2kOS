@@ -130,6 +130,9 @@ STATIC VOID SyscallRegisterAll(VOID) {
 
     SyscallRegister(SYS_2KOS_GDL, (SyscallFunction)Sys2KosGdlHandler);
 
+	SyscallRegister(SYS_2KOS_INPUT_SUBSCRIBE,   (SyscallFunction)Sys2kosInputSubscribeHandler);
+	SyscallRegister(SYS_2KOS_INPUT_UNSUBSCRIBE, (SyscallFunction)Sys2kosInputUnsubscribeHandler);
+
 	SyscallRegister(SYS_SOCKET,     (SyscallFunction)SysSocketHandler);
 	SyscallRegister(SYS_SOCKETPAIR, (SyscallFunction)SysSocketpairHandler);
 	SyscallRegister(SYS_SENDTO,     (SyscallFunction)SysSendHandler);

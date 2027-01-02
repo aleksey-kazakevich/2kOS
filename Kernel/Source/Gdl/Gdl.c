@@ -377,6 +377,7 @@ INT GdlResizeLayer(GdlLayer *L, UINT32 W, UINT32 H) {
     
     USIZE Sz = (USIZE)H * (USIZE)W * sizeof(UINT32);
     L->Buffer = (UINT32 *)MemoryAllocate(Sz);
+	MemSet(L->Buffer, 0, Sz);
     if (!L->Buffer) return NO_MEMORY;
     
     UINT32 *Buf = L->Buffer;

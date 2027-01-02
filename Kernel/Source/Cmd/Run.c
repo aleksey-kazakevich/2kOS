@@ -73,8 +73,23 @@ INT CmdRunHandler(INT ArgC, CONST CHAR *ArgV[]) {
         return -1;
     }
     
+    BOOL NoWait = FALSE;
+    INT StartIdx = 1;
+    for (INT I = 1; I < ArgC; I++) {
+        if (StrCmp(ArgV[I], "--no-wait") == 0 || StrCmp(ArgV[I], "-b") == 0) {
+            NoWait = TRUE;
+            StartIdx = I + 1;
+            break;
+        }
+    }
+    
+    if (StartIdx >= ArgC) {
+        CmdRunHelp();
+        return -1;
+    }
+    
     CHAR ResolvedPath[PATH_MAX];
-    CONST CHAR *Path = ArgV[1];
+    CONST CHAR *Path = ArgV[StartIdx];
     
     /* Check if it's a module reference */
     BOOL IsModule = FALSE;
@@ -107,8 +122,8 @@ INT CmdRunHandler(INT ArgC, CONST CHAR *ArgV[]) {
     UINT64 Entry = 0;
     UINT64 Sp = 0;
     UINT64 HeapStart = 0;
-    INT ProgArgC = ArgC - 1;
-    CONST CHAR **ProgArgV = &ArgV[1];
+    INT ProgArgC = ArgC - StartIdx;
+    CONST CHAR **ProgArgV = &ArgV[StartIdx];
     INT Rc;
     
     if (IsModule) {
@@ -166,7 +181,10 @@ INT CmdRunHandler(INT ArgC, CONST CHAR *ArgV[]) {
         return -1;
     }
     
-    CmdRunWait(Pid);
+    if (!NoWait) {
+        CmdRunWait(Pid);
+    }
+    
     return 0;
 }
 

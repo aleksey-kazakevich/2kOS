@@ -8,6 +8,8 @@ BOOL AvxAvailable = FALSE;
 BOOL Avx2Available = FALSE;
 
 extern INT VrfVerify(VOID);
+extern VOID StartupFindModule(VOID);
+extern VOID ExecuteStartupCommands(VOID);
 
 VOID MemoryInit(VOID) {
     LowMemInit();
@@ -440,6 +442,9 @@ VOID KMain(VOID) {
 #ifdef CONFIG_SECURITY_SESSION
     SessionStart();
 #endif
+
+    StartupFindModule();
+    ExecuteStartupCommands();
 
     for (;;) Halt();
 }

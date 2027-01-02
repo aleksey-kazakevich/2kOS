@@ -49,15 +49,18 @@ STATIC INT HandleUserPageFault(Task *Current, UINT64 FaultAddr, UINT64 ErrorCode
 VOID PageFaultHandler(InterruptFrame *Frame) {
     UINT64 FaultAddr = ReadCr2();
     BOOL FromUser = (Frame->CS & 0x3) == 3;
+    
+    if (!FromUser && FaultAddr < 0x0000800000000000ULL) {
+        FromUser = TRUE;
+    }
+    
     Task *Current = GetCurrentTask();
-
     if (FromUser && Current && Current->IsUser) {
         if (HandleUserPageFault(Current, FaultAddr, Frame->ErrorCode) == 0)
             return;
         SchedulerKill(Current->Pid);
         return;
     }
-
     FatalF("page fault", Frame);
     for (;;) Halt();
 }

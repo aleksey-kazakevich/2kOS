@@ -286,21 +286,19 @@ STATIC INT EnvTryPathEntry(CONST CHAR *Dir, CONST CHAR *Name,
 INT EnvFindInModules(CONST CHAR *Name, CHAR *OutModuleName, USIZE OutSize) {
     if (!Name || !OutModuleName || OutSize == 0)
         RETURN(INCORRECT_VALUE);
-    
+
     UINT64 ModCount = LimineGetModuleCount();
     for (UINT64 I = 0; I < ModCount; I++) {
         struct limine_file *Mod = LimineGetModule(I);
         if (!Mod || !Mod->address || Mod->size == 0)
             continue;
-        
-        /* Check by module_string */
+
         if (Mod->string && StrCmp(Mod->string, Name) == 0) {
             StrnCpy(OutModuleName, Name, OutSize - 1);
             OutModuleName[OutSize - 1] = '\0';
             RETURN(SUCCESS);
         }
-        
-        /* Check by basename of path */
+
         if (Mod->path) {
             CONST CHAR *Base = Mod->path;
             for (CONST CHAR *P = Mod->path; *P; P++) {
@@ -313,7 +311,7 @@ INT EnvFindInModules(CONST CHAR *Name, CHAR *OutModuleName, USIZE OutSize) {
             }
         }
     }
-    
+
     RETURN(NOT_FOUND);
 }
 
@@ -321,13 +319,12 @@ INT EnvResolveExec(CONST CHAR *Name, CHAR *OutPath, USIZE OutSize) {
     if (!Name || !OutPath || OutSize == 0)
         RETURN(INCORRECT_VALUE);
     if (!GEnvReady) EnvInit();
-    
-    /* 1. Try PATH (normal logic) */
+
     CONST CHAR *Path = EnvGetPath();
     CHAR PathCopy[ENV_PATH_MAX];
     StrnCpy(PathCopy, Path, sizeof(PathCopy) - 1);
     PathCopy[sizeof(PathCopy) - 1] = '\0';
-    
+
     CHAR *P = PathCopy;
     while (*P) {
         CHAR *Start = P;
@@ -347,8 +344,7 @@ INT EnvResolveExec(CONST CHAR *Name, CHAR *OutPath, USIZE OutSize) {
         }
         if (!HaveSep) break;
     }
-    
-    /* 2. Try absolute/relative paths */
+
     if (Name[0] == '/' || StrStr(Name, "::")) {
         if (EnvIsExecutable(Name)) {
             StrnCpy(OutPath, Name, OutSize - 1);
@@ -370,15 +366,20 @@ INT EnvResolveExec(CONST CHAR *Name, CHAR *OutPath, USIZE OutSize) {
             RETURN(SUCCESS);
         }
     }
-    
-    /* 3. NEW: Try Limine modules */
+
     CHAR ModuleName[NAME_MAX + 1];
     if (EnvFindInModules(Name, ModuleName, sizeof(ModuleName)) == SUCCESS) {
-        /* Return special path format: "module:<name>" */
         SnPrintf(OutPath, OutSize, "module:%s", ModuleName);
         RETURN(SUCCESS);
     }
-    
+
+    CHAR AppName[NAME_MAX + 8];
+    SnPrintf(AppName, sizeof(AppName), "app_%s", Name);
+    if (EnvFindInModules(AppName, ModuleName, sizeof(ModuleName)) == SUCCESS) {
+        SnPrintf(OutPath, OutSize, "module:%s", ModuleName);
+        RETURN(SUCCESS);
+    }
+
     RETURN(NOT_FOUND);
 }
 
