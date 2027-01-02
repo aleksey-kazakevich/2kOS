@@ -13,7 +13,8 @@
 
 ## Building & Running
 
-> **Note:** Do not run `Bin/kernel` directly with `qemu-system-x86_64 -kernel`. The OS requires a bootable image with the bootloader and root filesystem assembled by the build script.
+> [!Note]
+> Do not run `Bin/kernel` directly with `qemu-system-x86_64 -kernel`. The OS requires a bootable image with the bootloader and root filesystem assembled by the build script.
 
 ### Prerequisites
 
